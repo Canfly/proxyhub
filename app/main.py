@@ -106,13 +106,18 @@ async def _watchdog_loop() -> None:
         try:
             if config.DEMO:
                 continue
-            if core.running:
-                failures = 0
+            # штатный перезапуск ядра (выбор узла, обновление подписки) — не сбой
+            if _core_lock.locked() or _tun_lock.locked():
                 continue
             if db.get_setting("core_wanted", "0") != "1":
                 continue
             if not db.list_node_tags():
                 continue
+            if core.running:
+                failures = 0
+                continue
+
+            now = time.monotonic()
             # без работающего ядра TUN только ломает сеть
             if tun.is_installed():
                 try:
@@ -123,28 +128,34 @@ async def _watchdog_loop() -> None:
                             await tun.stop(quiet=True)
                 except Exception as exc:
                     db.add_event("error", f"watchdog/TUN: {exc}")
-            now = time.monotonic()
             if now < next_try:
                 continue
+
+            restarted = False
             try:
                 async with _core_lock:
                     if core.running:
                         continue
                     await _start_core_impl(mark_wanted=False)
+                    restarted = True
                 failures = 0
                 next_try = 0.0
                 db.add_event("info", "watchdog: xray перезапущен")
-                if db.get_setting("tun_wanted", "0") == "1" and tun.is_installed():
+            except Exception as exc:
+                failures += 1
+                next_try = now + min(30, 2 ** min(failures, 4))
+                db.add_event("error", f"watchdog: не удалось перезапустить xray: {exc}")
+                continue
+
+            if restarted and db.get_setting("tun_wanted", "0") == "1" and tun.is_installed():
+                st = await tun.status(force=True)
+                if not st.get("running"):
                     async with _tun_lock:
                         try:
                             await tun.start(db.get_setting("tun_mode", "all"))
                             db.add_event("info", "watchdog: TUN восстановлен")
                         except RuntimeError as exc:
                             db.add_event("error", f"watchdog: TUN не восстановлен: {exc}")
-            except Exception as exc:
-                failures += 1
-                next_try = now + min(30, 2 ** min(failures, 4))
-                db.add_event("error", f"watchdog: не удалось перезапустить xray: {exc}")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -275,8 +286,10 @@ async def lifespan(app: FastAPI):
         and tun.is_installed()
     ):
         try:
-            async with _tun_lock:
-                await tun.start(db.get_setting("tun_mode", "all"))
+            st = await tun.status(force=True)
+            if not st.get("running"):
+                async with _tun_lock:
+                    await tun.start(db.get_setting("tun_mode", "all"))
         except Exception as exc:
             db.add_event("error", f"автозапуск TUN: {exc}")
 

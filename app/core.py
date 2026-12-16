@@ -1,11 +1,19 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import signal
 from pathlib import Path
 
 from . import config, db
+
+_NOISY_LOG = (
+    "transport/internet/websocket: failed to dial",
+    "transport/internet/grpc: failed to dial",
+    "common/errors: The feature ",
+)
+_LEVEL_RE = re.compile(r"\[(fatal|error|warn(?:ing)?|info|debug)\]", re.I)
 
 
 def build_config(nodes: list[dict], selected: str | None = None) -> dict:
@@ -115,8 +123,18 @@ def _is_our_core(pid: int) -> bool:
 
 
 def _level(line: str) -> str:
+    m = _LEVEL_RE.search(line)
+    if m:
+        word = m.group(1).lower()
+        if word in ("fatal", "error"):
+            return "error"
+        if word.startswith("warn"):
+            return "warn"
+        if word == "debug":
+            return "debug"
+        return "info"
     low = line.lower()
-    if "error" in low or "fatal" in low:
+    if "fatal" in low:
         return "error"
     if "warn" in low:
         return "warn"
@@ -183,10 +201,11 @@ class Core:
     def _start_log_tailer(self, at_end: bool = False) -> None:
         if self.reader and not self.reader.done():
             return
-        try:
-            self._log_offset = config.CORE_LOG.stat().st_size if at_end else 0
-        except FileNotFoundError:
-            self._log_offset = 0
+        if at_end:
+            try:
+                self._log_offset = config.CORE_LOG.stat().st_size
+            except FileNotFoundError:
+                self._log_offset = 0
         self.reader = asyncio.create_task(self._tail_log())
 
     async def _tail_log(self) -> None:
@@ -211,8 +230,11 @@ class Core:
                 batch = []
                 for line in chunk.decode("utf-8", "replace").splitlines():
                     line = line.strip()
-                    if line:
-                        batch.append((_level(line), line))
+                    if not line:
+                        continue
+                    if any(s in line for s in _NOISY_LOG):
+                        continue
+                    batch.append((_level(line), line))
                 if batch:
                     db.add_events(batch)
         except asyncio.CancelledError:

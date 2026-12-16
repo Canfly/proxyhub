@@ -146,11 +146,15 @@ class Collector:
             inbound = m.group("inbound")
             if inbound.startswith("probe-") or inbound == "api":
                 continue
-            src = m.group("src")
-            # для LAN-клиентов показываем их IP вместо имени входящего порта
-            inbound_tag = inbound
-            if not str(src).startswith("127.") and not str(src).startswith("::1"):
-                inbound_tag = f"{inbound} ({src})"
+            src = str(m.group("src"))
+            # access-лог пишет src как tcp:127.0.0.1:12345 или tcp:192.168.1.5:12345
+            src_addr = src.split(":", 1)[1] if src.startswith(("tcp:", "udp:")) else src
+            if src_addr.startswith("["):
+                src_host = src_addr.split("]", 1)[0].lstrip("[")
+            else:
+                src_host = src_addr.rsplit(":", 1)[0]
+            is_local = src_host == "::1" or src_host.startswith("127.")
+            inbound_tag = inbound if is_local else f"{inbound} ({src_host})"
             started = now
             ts_text = m.group("ts")
             if ts_text:

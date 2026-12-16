@@ -3,101 +3,198 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>ProxyHub</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header>
-    <div class="brand">Proxy<span>Hub</span></div>
-    <div id="status" class="pill">проверка…</div>
-    <div class="spacer"></div>
-    <button id="btn-start">Запустить</button>
-    <button id="btn-stop" class="ghost">Остановить</button>
-  </header>
+  <div class="top-wrap">
+    <header class="topbar">
+      <div class="brand-block">
+        <img class="logo" src="/static/icon.svg" alt="">
+        <div>
+          <div class="brand">Proxy<span>Hub</span></div>
+          <div class="brand-sub">Xray · панель управления</div>
+        </div>
+      </div>
+      <div id="status" class="pill">проверка…</div>
+      <div class="spacer"></div>
+      <div class="header-actions">
+        <button id="btn-start" class="btn-primary">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+          Запустить
+        </button>
+        <button id="btn-stop" class="ghost">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          Остановить
+        </button>
+      </div>
+    </header>
 
-  <nav>
-    <button class="tab active" data-tab="overview">Обзор</button>
-    <button class="tab" data-tab="conns">Соединения</button>
-    <button class="tab" data-tab="logs">Логи</button>
-    <button class="tab" data-tab="subs">Подписки</button>
-    <button class="tab" data-tab="pac">PAC</button>
-  </nav>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="overview">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4v9zm0 7h6v-4H4v4zm10 0h6v-9h-6v9zm0-16v4h6V4h-6z"/></svg>
+        Обзор
+      </button>
+      <button class="tab" data-tab="conns">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12a4 4 0 0 1 4-4h1V6h-1a6 6 0 0 0 0 12h1v-2h-1a4 4 0 0 1-4-4zm3 1h2v-2h-2v2zm5-7h-1v2h1a4 4 0 0 1 0 8h-1v2h1a6 6 0 0 0 0-12z"/></svg>
+        Соединения
+      </button>
+      <button class="tab" data-tab="logs">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14v2H5V6zm0 5h14v2H5v-2zm0 5h9v2H5v-2z"/></svg>
+        Логи
+      </button>
+      <button class="tab" data-tab="subs">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4V5zm2 2v10h12V7H6zm2 2h8v2H8V9zm0 4h5v2H8v-2z"/></svg>
+        Подписки
+      </button>
+      <button class="tab" data-tab="pac">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm6.9 6h-3a15.6 15.6 0 0 0-1.4-3.1A8 8 0 0 1 18.9 8zM12 4a14.2 14.2 0 0 1 1.9 4h-3.8A14.2 14.2 0 0 1 12 4zM4.3 14a7.9 7.9 0 0 1 0-4h3.4a16.7 16.7 0 0 0 0 4H4.3zm.8 2h3a15.6 15.6 0 0 0 1.4 3.1A8 8 0 0 1 5.1 16zm3-8h-3a8 8 0 0 1 4.4-3.1A15.6 15.6 0 0 0 8.1 8zM12 20a14.2 14.2 0 0 1-1.9-4h3.8A14.2 14.2 0 0 1 12 20zm2.2-6H9.8a14.8 14.8 0 0 1 0-4h4.4a14.8 14.8 0 0 1 0 4zm.3 5.1a15.6 15.6 0 0 0 1.4-3.1h3a8 8 0 0 1-4.4 3.1zm1.8-5.1a16.7 16.7 0 0 0 0-4h3.4a7.9 7.9 0 0 1 0 4h-3.4z"/></svg>
+        PAC
+      </button>
+    </nav>
+  </div>
 
   <main>
     <section id="tab-overview">
       <div class="cards">
-        <div class="card"><div class="label">Скачивание</div><div class="value" id="m-down">—</div></div>
-        <div class="card"><div class="label">Отдача</div><div class="value" id="m-up">—</div></div>
-        <div class="card"><div class="label">Активный узел</div><div class="value" id="m-node" style="font-size:15px">—</div></div>
-        <div class="card"><div class="label">Прокси</div><div class="value mono" id="m-port" style="font-size:15px">—</div></div>
+        <div class="card down">
+          <div class="label">Скачивание</div>
+          <div class="value" id="m-down">—</div>
+          <div class="card-sub" id="m-down-sub">скорость сейчас</div>
+        </div>
+        <div class="card up">
+          <div class="label">Отдача</div>
+          <div class="value" id="m-up">—</div>
+          <div class="card-sub" id="m-up-sub">скорость сейчас</div>
+        </div>
+        <div class="card node">
+          <div class="label">Активный узел</div>
+          <div class="value node-name" id="m-node">—</div>
+          <div class="card-sub">через него идёт трафик</div>
+        </div>
+        <div class="card proxy">
+          <div class="label">Локальный прокси</div>
+          <div class="value mono small-value" id="m-port">—</div>
+          <div class="card-sub">SOCKS5 · HTTP</div>
+        </div>
+        <div class="card tun">
+          <div class="label">TUN-режим</div>
+          <div class="value small-value" id="m-tun">—</div>
+          <div class="card-sub" id="m-tun-sub">весь трафик / Telegram</div>
+        </div>
+        <div class="card nodes-card">
+          <div class="label">Узлы</div>
+          <div class="value" id="m-nodes">—</div>
+          <div class="card-sub" id="m-nodes-sub">онлайн / всего</div>
+        </div>
       </div>
 
       <div class="panel">
-        <h2>TUN-режим — трафик всей системы</h2>
-        <div class="row">
-          <button id="btn-tun-all">Весь трафик через VPN</button>
-          <button id="btn-tun-tg" class="ghost">Только Telegram</button>
-          <button id="btn-tun-stop" class="ghost">Выключить TUN</button>
+        <div class="panel-head">
+          <div>
+            <h2>TUN-режим</h2>
+            <div class="panel-sub">Трафик всей системы через выбранный узел</div>
+          </div>
           <span id="tun-status" class="badge muted">проверка…</span>
         </div>
-        <div class="hint" id="tun-hint" style="margin-top:8px">
+        <div class="row wrap">
+          <button id="btn-tun-all">Весь трафик через VPN</button>
+          <button id="btn-tun-tg" class="ghost">Только Telegram</button>
+          <button id="btn-tun-stop" class="ghost danger-outline">Выключить TUN</button>
+        </div>
+        <div class="hint hidden" id="tun-hint" style="margin-top:10px">
           Требуется однократная настройка (root): <code>sudo bash scripts/setup-tun.sh</code>.
           После неё кнопки работают без пароля.
         </div>
-        <div class="hint" style="margin-top:6px">
-          «Весь трафик» гонит всё через выбранный узел; «Только Telegram» — через VPN идут домены и IP Telegram, остальное напрямую.
+        <div class="mode-notes">
+          <div class="note"><b>Весь трафик</b><span>всё, кроме локальной сети, идёт через VPN</span></div>
+          <div class="note"><b>Только Telegram</b><span>домены и IP Telegram через VPN, остальное напрямую</span></div>
         </div>
       </div>
 
       <div class="panel">
-        <h2>Трафик за последние 30 минут</h2>
-        <canvas id="chart"></canvas>
-        <div class="hint" style="margin-top:8px">
-          <span style="color:#4f8cff">■</span> скачивание
-          <span style="color:#35c48a;margin-left:12px">■</span> отдача
+        <div class="panel-head">
+          <div>
+            <h2>Трафик за последние 30 минут</h2>
+            <div class="panel-sub">Суммарная скорость по входящим портам</div>
+          </div>
+          <div class="legend">
+            <span><i class="dot-key down"></i> скачивание</span>
+            <span><i class="dot-key up"></i> отдача</span>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart"></canvas>
+          <div class="chart-tip hidden" id="chart-tip"></div>
         </div>
       </div>
 
       <div class="panel">
-        <h2>Узлы <span id="nodes-count" class="hint" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
-        <div class="row" style="margin-bottom:10px;flex-wrap:wrap">
-          <input id="nodes-filter" placeholder="Фильтр по названию или серверу…">
-          <select id="nodes-sort">
+        <div class="panel-head">
+          <div>
+            <h2>Узлы <span id="nodes-count" class="count-pill"></span></h2>
+            <div class="panel-sub">Задержка измеряется автоматически каждые 30 секунд</div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <div class="search-wrap">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 3.5 10.9l4.3 4.3 1.4-1.4-4.3-4.3A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/></svg>
+            <input id="nodes-filter" placeholder="Поиск по названию или серверу…">
+          </div>
+          <select id="nodes-sort" title="Сортировка">
             <option value="default">По порядку</option>
             <option value="delay">Сначала быстрые</option>
             <option value="name">По имени</option>
           </select>
           <label class="check"><input type="checkbox" id="auto-switch"> Автопереключение при сбоях</label>
         </div>
-        <table>
-          <thead><tr><th>Узел</th><th>Протокол</th><th>Сервер</th><th>Задержка</th><th></th></tr></thead>
-          <tbody id="nodes"></tbody>
-        </table>
-        <div class="hint" id="nodes-empty" style="margin-top:10px">Узлов нет. Добавьте подписку на вкладке «Подписки».</div>
+        <div class="table-wrap scroll">
+          <table class="nodes-table">
+            <thead><tr><th>Узел</th><th>Протокол</th><th>Сервер</th><th>Задержка</th><th class="right"></th></tr></thead>
+            <tbody id="nodes"></tbody>
+          </table>
+        </div>
+        <div class="hint hidden" id="nodes-empty" style="margin-top:10px">Узлов нет. Добавьте подписку на вкладке «Подписки».</div>
       </div>
     </section>
 
     <section id="tab-conns" class="hidden">
       <div class="panel">
-        <h2>Соединения</h2>
-        <table>
-          <thead><tr><th>Начало</th><th>Назначение</th><th>Сеть</th><th>Узел</th><th>Вход</th><th>Статус</th></tr></thead>
-          <tbody id="conns"></tbody>
-        </table>
+        <div class="panel-head">
+          <div>
+            <h2>Соединения <span id="conns-count" class="count-pill"></span></h2>
+            <div class="panel-sub">Последние принятые соединения из access-лога Xray</div>
+          </div>
+        </div>
+        <div class="table-wrap scroll">
+          <table>
+            <thead><tr><th>Начало</th><th>Назначение</th><th>Сеть</th><th>Узел</th><th>Вход</th><th>Статус</th></tr></thead>
+            <tbody id="conns"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
     <section id="tab-logs" class="hidden">
       <div class="panel">
-        <h2>Логи ядра</h2>
-        <div class="row" style="margin-bottom:10px">
-          <button class="tab small" data-level="">Все</button>
-          <button class="tab small" data-level="info">info</button>
-          <button class="tab small" data-level="warn">warn</button>
-          <button class="tab small" data-level="error">error</button>
-          <button class="tab small" data-level="debug">debug</button>
+        <div class="panel-head">
+          <div>
+            <h2>Логи <span id="logs-count" class="count-pill"></span></h2>
+            <div class="panel-sub">События панели, watchdog и ядра Xray</div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <div class="segmented">
+            <button class="seg active" data-level="">Все</button>
+            <button class="seg" data-level="info">info</button>
+            <button class="seg" data-level="warn">warn</button>
+            <button class="seg" data-level="error">error</button>
+            <button class="seg" data-level="debug">debug</button>
+          </div>
           <div class="spacer"></div>
-          <button id="btn-clear-logs" class="ghost small">Очистить</button>
+          <button id="btn-clear-logs" class="ghost small">Очистить логи</button>
         </div>
         <div class="logs" id="logs"></div>
       </div>
@@ -105,53 +202,80 @@
 
     <section id="tab-subs" class="hidden">
       <div class="panel">
-        <h2>Добавить подписку</h2>
-        <div class="row">
+        <div class="panel-head">
+          <div>
+            <h2>Добавить подписку</h2>
+            <div class="panel-sub">JSON-конфиги Xray и base64-списки vless/vmess/trojan/ss</div>
+          </div>
+        </div>
+        <div class="form-grid">
           <input id="sub-url" placeholder="https://example.com/sub/…">
-          <input id="sub-name" placeholder="Название" style="max-width:200px">
+          <input id="sub-name" placeholder="Название (необязательно)">
           <button id="btn-add-sub">Добавить</button>
         </div>
-        <div class="hint" style="margin-top:8px">
-          Поддерживаются base64-списки vmess/vless/trojan/ss и JSON-конфиги Xray (включая XHTTP).
-          В подписку отправляются заголовки Happ и постоянный HWID.
+        <div class="hint" style="margin-top:10px">
+          Отправляются заголовки Happ и постоянный HWID. URL подписки хранится локально и скрыт в интерфейсе.
         </div>
       </div>
       <div class="panel">
-        <h2>Мои подписки</h2>
-        <table>
-          <thead><tr><th>Название</th><th>URL</th><th>Узлов</th><th>Обновлено</th><th></th></tr></thead>
-          <tbody id="subs"></tbody>
-        </table>
+        <div class="panel-head">
+          <div>
+            <h2>Мои подписки</h2>
+            <div class="panel-sub">Обновление подписки перезапускает ядро с новым списком узлов</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Название</th><th>URL</th><th>Узлов</th><th>Обновлено</th><th class="right"></th></tr></thead>
+            <tbody id="subs"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
     <section id="tab-pac" class="hidden">
       <div class="panel">
-        <h2>PAC-файл для других клиентов</h2>
-        <div class="row" style="flex-wrap:wrap">
+        <div class="panel-head">
+          <div>
+            <h2>PAC-файл для других клиентов</h2>
+            <div class="panel-sub">Готовый скрипт для браузеров, телефонов и других устройств в LAN</div>
+          </div>
+        </div>
+        <div class="form-grid pac-controls">
           <select id="pac-mode">
             <option value="all">Весь трафик → прокси</option>
             <option value="telegram">Только Telegram → прокси</option>
           </select>
-          <input id="pac-host" placeholder="IP или имя машины с ProxyHub (пусто = LAN-IP)" style="max-width:320px">
+          <input id="pac-host" placeholder="IP или имя машины (пусто = LAN-IP)">
           <button id="btn-pac-build">Сформировать</button>
-          <a id="pac-link" href="/pac?mode=all" target="_blank" class="btn-link">Открыть /pac</a>
-          <button id="btn-pac-copy" class="ghost">Копировать URL</button>
         </div>
-        <div class="hint" id="pac-hint" style="margin-top:8px"></div>
-        <pre id="pac-text" class="logs" style="margin-top:10px;height:260px"></pre>
-        <div class="hint" style="margin-top:8px">
-          URL PAC для клиентов: <span class="mono" id="pac-url"></span><br>
-          То же по имени mDNS: <span class="mono" id="pac-mdns"></span><br>
-          WPAD (DHCP option 252 / автообнаружение прокси): <span class="mono" id="wpad-url"></span>
+        <div class="row wrap" style="margin-top:10px">
+          <a id="pac-link" href="/pac?mode=all" target="_blank" rel="noopener" class="btn-link">Открыть /pac</a>
+          <button id="btn-pac-copy" class="ghost">Копировать URL PAC</button>
+          <button id="btn-pac-copy-text" class="ghost">Копировать текст PAC</button>
         </div>
-        <div class="hint" id="mdns-hint" style="margin-top:4px"></div>
-        <div class="hint" style="margin-top:4px">
-          Прокси доступны из LAN: HTTP :2081, SOCKS5 :2080 (без пароля).
+        <div class="pac-info">
+          <div class="info-row"><span>URL PAC</span><code class="mono" id="pac-url"></code></div>
+          <div class="info-row"><span>mDNS</span><code class="mono" id="pac-mdns"></code></div>
+          <div class="info-row"><span>WPAD</span><code class="mono" id="wpad-url"></code></div>
+          <div class="info-row"><span>Клиенты</span><span class="hint" id="pac-hint"></span></div>
         </div>
+        <div class="pac-mdns-row"><span class="badge muted" id="mdns-badge">mDNS</span><span class="hint" id="mdns-hint"></span></div>
+        <div class="panel-sub" style="margin-top:6px">Прокси доступны из LAN: HTTP :2081, SOCKS5 :2080 (без пароля).</div>
+        <pre id="pac-text" class="logs pac-code" style="height:280px;margin-top:12px"></pre>
       </div>
     </section>
   </main>
+
+  <footer class="footer">
+    <span id="last-update">—</span>
+    <span class="sep">·</span>
+    <span>uptime: <span id="footer-uptime">—</span></span>
+    <span class="spacer"></span>
+    <span id="footer-auth" class="hint"></span>
+  </footer>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <script src="/static/app.js"></script>
 </body>
