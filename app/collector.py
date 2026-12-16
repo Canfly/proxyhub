@@ -9,7 +9,7 @@ import uuid
 from . import config, db
 
 ACCESS_RE = re.compile(
-    r"from\s+\S+\s+accepted\s+(?P<net>[a-z]+):(?P<dest>\S+)\s+\[(?P<inbound>[^\]\s]+)\s+(?:->|>>)\s+(?P<outbound>[^\]\s]+)\]"
+    r"from\s+(?P<src>\S+)\s+accepted\s+(?P<net>[a-z]+):(?P<dest>\S+)\s+\[(?P<inbound>[^\]\s]+)\s+(?:->|>>)\s+(?P<outbound>[^\]\s]+)\]"
 )
 
 
@@ -135,9 +135,14 @@ class Collector:
             inbound = m.group("inbound")
             if inbound.startswith("probe-") or inbound == "api":
                 continue
+            src = m.group("src")
+            # для LAN-клиентов показываем их IP вместо имени входящего порта
+            inbound_tag = inbound
+            if not str(src).startswith("127.") and not str(src).startswith("::1"):
+                inbound_tag = f"{inbound} ({src})"
             db.insert_conn(
                 uuid.uuid4().hex, now, m.group("dest"), m.group("net"),
-                m.group("outbound"), inbound,
+                m.group("outbound"), inbound_tag,
             )
 
     # --- задержка до каждого узла через отдельный пробный SOCKS-вход ---

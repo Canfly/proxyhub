@@ -20,6 +20,7 @@
     <button class="tab" data-tab="conns">Соединения</button>
     <button class="tab" data-tab="logs">Логи</button>
     <button class="tab" data-tab="subs">Подписки</button>
+    <button class="tab" data-tab="pac">PAC</button>
   </nav>
 
   <main>
@@ -115,6 +116,28 @@
           <thead><tr><th>Название</th><th>URL</th><th>Узлов</th><th>Обновлено</th><th></th></tr></thead>
           <tbody id="subs"></tbody>
         </table>
+      </div>
+    </section>
+
+    <section id="tab-pac" class="hidden">
+      <div class="panel">
+        <h2>PAC-файл для других клиентов</h2>
+        <div class="row" style="flex-wrap:wrap">
+          <select id="pac-mode">
+            <option value="all">Весь трафик → прокси</option>
+            <option value="telegram">Только Telegram → прокси</option>
+          </select>
+          <input id="pac-host" placeholder="IP или имя машины с ProxyHub (пусто = LAN-IP)" style="max-width:320px">
+          <button id="btn-pac-build">Сформировать</button>
+          <a id="pac-link" href="/pac?mode=all" target="_blank" class="btn-link">Открыть /pac</a>
+          <button id="btn-pac-copy" class="ghost">Копировать URL</button>
+        </div>
+        <div class="hint" id="pac-hint" style="margin-top:8px"></div>
+        <pre id="pac-text" class="logs" style="margin-top:10px;height:260px"></pre>
+        <div class="hint" style="margin-top:8px">
+          Укажите URL PAC в настройках прокси клиента (браузер, система, телефон):
+          <span class="mono" id="pac-url"></span>. Прокси должны быть доступны из LAN — это порты HTTP/SOCKS на 0.0.0.0.
+        </div>
       </div>
     </section>
   </main>

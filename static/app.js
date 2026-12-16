@@ -272,6 +272,18 @@ async function renderSubs() {
   });
 }
 
+async function renderPac() {
+  const mode = $("#pac-mode").value;
+  const host = ($("#pac-host").value || "").trim();
+  const data = await getJSON(`/api/pac?mode=${encodeURIComponent(mode)}&host=${encodeURIComponent(host)}`);
+  $("#pac-text").textContent = data.text;
+  $("#pac-hint").textContent = `Клиенты должны ходить на ${data.host} — HTTP-прокси :${data.http_port}, SOCKS5 :${data.socks_port}`;
+  const base = location.origin;
+  const url = `${base}/pac?mode=${encodeURIComponent(mode)}${host ? `&host=${encodeURIComponent(host)}` : ""}`;
+  $("#pac-url").textContent = url;
+  $("#pac-link").href = url;
+}
+
 async function tick() {
   try {
     const st = await getJSON("/api/state");
@@ -280,6 +292,7 @@ async function tick() {
     else if (tab === "conns") await renderConnections();
     else if (tab === "logs") await renderLogs();
     else if (tab === "subs") await renderSubs();
+    else if (tab === "pac") await renderPac();
   } catch (e) {
     const el = $("#status");
     el.className = "pill off";
@@ -291,7 +304,7 @@ $$(".tab[data-tab]").forEach((b) => {
   b.onclick = () => {
     tab = b.dataset.tab;
     $$(".tab[data-tab]").forEach((x) => x.classList.toggle("active", x === b));
-    ["overview", "conns", "logs", "subs"].forEach((t) => {
+    ["overview", "conns", "logs", "subs", "pac"].forEach((t) => {
       $("#tab-" + t).classList.toggle("hidden", t !== tab);
     });
     tick();
@@ -332,6 +345,14 @@ $("#btn-tun-tg").onclick = () => tunAction("/api/tun/start", { mode: "telegram" 
 $("#btn-tun-stop").onclick = () => tunAction("/api/tun/stop");
 
 $("#nodes-filter").addEventListener("input", () => renderOverview().catch(() => {}));
+
+$("#btn-pac-build").onclick = () => renderPac().catch((e) => alert(e.message));
+$("#pac-mode").onchange = () => renderPac().catch((e) => alert(e.message));
+$("#pac-host").addEventListener("change", () => renderPac().catch((e) => alert(e.message)));
+$("#btn-pac-copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#pac-url").textContent); $("#btn-pac-copy").textContent = "Скопировано"; setTimeout(() => ($("#btn-pac-copy").textContent = "Копировать URL"), 1200); }
+  catch (_) { alert($("#pac-url").textContent); }
+};
 
 $("#btn-clear-logs").onclick = async () => {
   await fetch("/api/logs", { method: "DELETE" });

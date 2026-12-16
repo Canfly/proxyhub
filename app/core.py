@@ -25,10 +25,12 @@ def build_config(nodes: list[dict], selected: str | None = None) -> dict:
     outbounds.append({"tag": "block", "protocol": "blackhole"})
 
     sniffing = {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True}
+    # Прокси слушают на всех интерфейсах (0.0.0.0), чтобы PAC-файл работал
+    # и для других устройств в LAN. API остаётся только на localhost.
     inbounds = [
         {
             "tag": "socks-in",
-            "listen": config.LISTEN_HOST,
+            "listen": "0.0.0.0",
             "port": config.SOCKS_PORT,
             "protocol": "socks",
             "settings": {"auth": "noauth", "udp": True},
@@ -36,7 +38,7 @@ def build_config(nodes: list[dict], selected: str | None = None) -> dict:
         },
         {
             "tag": "http-in",
-            "listen": config.LISTEN_HOST,
+            "listen": "0.0.0.0",
             "port": config.HTTP_PORT,
             "protocol": "http",
             "settings": {"allowTransparent": False},

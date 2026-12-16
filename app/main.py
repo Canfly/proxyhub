@@ -3,11 +3,11 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, db, tun
+from . import config, db, pac, tun
 from .collector import Collector, _DEMO_TAGS
 from .core import Core, build_config
 from .subscriptions import fetch_subscription
@@ -24,6 +24,11 @@ class SelectIn(BaseModel):
 
 class TunIn(BaseModel):
     mode: str = "all"
+
+
+class PacIn(BaseModel):
+    mode: str = "all"
+    host: str = ""
 
 
 core = Core()
@@ -221,6 +226,33 @@ async def tun_stop():
     except RuntimeError as exc:
         db.add_event("error", f"TUN: {exc}")
         raise HTTPException(500, str(exc)) from exc
+
+
+@app.get("/pac")
+async def pac_file(mode: str = "all", host: str | None = None):
+    """PAC-файл для других клиентов: /pac?mode=all или /pac?mode=telegram."""
+    try:
+        text = pac.build_pac(mode, host)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return PlainTextResponse(
+        text,
+        media_type="application/x-ns-proxy-autoconfig",
+        headers={"Content-Disposition": f'attachment; filename="proxyhub-{mode}.pac"'},
+    )
+
+
+@app.get("/api/pac")
+async def pac_info(mode: str = "all", host: str | None = None):
+    return {
+        "mode": mode,
+        "host": pac.proxy_host(host),
+        "lan_ip": pac.lan_ip(),
+        "http_port": config.HTTP_PORT,
+        "socks_port": config.SOCKS_PORT,
+        "modes": list(pac.PAC_MODES),
+        "text": pac.build_pac(mode, host),
+    }
 
 
 @app.get("/api/nodes/{tag}/history")

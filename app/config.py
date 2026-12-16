@@ -19,6 +19,8 @@ TUN_SERVICE = os.environ.get("PROXYHUB_TUN_SERVICE", "proxyhub-tun")
 TUN_UNIT_PATH = "/etc/systemd/system/proxyhub-tun.service"
 
 LISTEN_HOST = "127.0.0.1"
+# адрес, который попадает в PAC и отдаётся другим клиентам (пусто = LAN-IP машины)
+PROXY_HOST = os.environ.get("PROXYHUB_PROXY_HOST", "")
 SOCKS_PORT = int(os.environ.get("PROXYHUB_SOCKS_PORT", "2080"))
 HTTP_PORT = int(os.environ.get("PROXYHUB_HTTP_PORT", "2081"))
 API_PORT = int(os.environ.get("PROXYHUB_API_PORT", "10085"))
