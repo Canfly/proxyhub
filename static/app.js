@@ -32,8 +32,22 @@ const fmtDur = (sec) => {
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-async function getJSON(url, opts) {
-  const r = await fetch(url, opts);
+let authAsked = false;
+
+async function getJSON(url, opts, retried = false) {
+  const headers = new Headers((opts && opts.headers) || {});
+  const pass = localStorage.getItem("proxyhub_pass");
+  if (pass) headers.set("X-ProxyHub-Password", pass);
+  const r = await fetch(url, { ...(opts || {}), headers });
+  if (r.status === 401 && !retried && !authAsked) {
+    authAsked = true;
+    const p = prompt("Пароль ProxyHub:");
+    if (p) {
+      localStorage.setItem("proxyhub_pass", p);
+      authAsked = false;
+      return getJSON(url, opts, true);
+    }
+  }
   if (!r.ok) {
     let msg = r.status + " " + r.statusText;
     try { msg = (await r.json()).detail || msg; } catch (_) {}
@@ -55,6 +69,8 @@ function setStatus(state) {
     ? `socks :${state.socks_port} · http :${state.http_port}`
     : "—";
   updateTun(state);
+  const cb = $("#auto-switch");
+  if (cb && document.activeElement !== cb) cb.checked = !!state.auto_switch;
 }
 
 function updateTun(state) {
@@ -152,6 +168,12 @@ async function renderOverview() {
     String(n.server || "").toLowerCase().includes(filter) ||
     String(n.protocol || "").toLowerCase().includes(filter)
   );
+  const sort = ($("#nodes-sort") || {}).value || "default";
+  if (sort === "delay") {
+    visible.sort((a, b) => (a.delay_ms ?? 1e9) - (b.delay_ms ?? 1e9));
+  } else if (sort === "name") {
+    visible.sort((a, b) => String(a.tag).localeCompare(String(b.tag)));
+  }
   const count = $("#nodes-count");
   if (count) count.textContent = filter ? `${visible.length} из ${data.nodes.length}` : `${data.nodes.length}`;
   $("#nodes-empty").classList.toggle("hidden", data.nodes.length > 0);
@@ -238,7 +260,7 @@ async function renderSubs() {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>${esc(s.name)}</td>
-      <td class="mono" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.url)}</td>
+      <td class="mono" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.url_masked || s.url)}</td>
       <td class="num">${s.node_count}</td>
       <td>${s.updated_at ? fmtTime(s.updated_at) : "—"}</td>
       <td>
@@ -290,7 +312,11 @@ async function renderPac() {
   $("#pac-link").href = data.lan_url;
 }
 
+let ticking = false;
+
 async function tick() {
+  if (ticking || document.hidden) return;
+  ticking = true;
   try {
     const st = await getJSON("/api/state");
     setStatus(st);
@@ -298,11 +324,12 @@ async function tick() {
     else if (tab === "conns") await renderConnections();
     else if (tab === "logs") await renderLogs();
     else if (tab === "subs") await renderSubs();
-    else if (tab === "pac") await renderPac();
   } catch (e) {
     const el = $("#status");
     el.className = "pill off";
     el.textContent = "нет связи с панелью";
+  } finally {
+    ticking = false;
   }
 }
 
@@ -313,6 +340,7 @@ $$(".tab[data-tab]").forEach((b) => {
     ["overview", "conns", "logs", "subs", "pac"].forEach((t) => {
       $("#tab-" + t).classList.toggle("hidden", t !== tab);
     });
+    if (tab === "pac") renderPac().catch((e) => alert(e.message));
     tick();
   };
 });
@@ -351,6 +379,20 @@ $("#btn-tun-tg").onclick = () => tunAction("/api/tun/start", { mode: "telegram" 
 $("#btn-tun-stop").onclick = () => tunAction("/api/tun/stop");
 
 $("#nodes-filter").addEventListener("input", () => renderOverview().catch(() => {}));
+$("#nodes-sort").onchange = () => renderOverview().catch(() => {});
+$("#auto-switch").onchange = async (e) => {
+  try {
+    await getJSON("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ auto_switch: e.target.checked }),
+    });
+    tick();
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    alert(err.message);
+  }
+};
 
 $("#btn-pac-build").onclick = () => renderPac().catch((e) => alert(e.message));
 $("#pac-mode").onchange = () => renderPac().catch((e) => alert(e.message));
@@ -391,4 +433,4 @@ $("#btn-add-sub").onclick = async () => {
 };
 
 tick();
-setInterval(tick, 2000);
+setInterval(tick, 2500);

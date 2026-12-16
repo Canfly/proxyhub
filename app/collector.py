@@ -1,15 +1,16 @@
 import asyncio
+import datetime
+import hashlib
 import json
 import os
 import random
 import re
 import time
-import uuid
 
 from . import config, db
 
 ACCESS_RE = re.compile(
-    r"from\s+(?P<src>\S+)\s+accepted\s+(?P<net>[a-z]+):(?P<dest>\S+)\s+\[(?P<inbound>[^\]\s]+)\s+(?:->|>>)\s+(?P<outbound>[^\]\s]+)\]"
+    r"^(?:(?P<ts>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+)?from\s+(?P<src>\S+)\s+accepted\s+(?P<net>[a-z]+):(?P<dest>\S+)\s+\[(?P<inbound>[^\]\s]+)\s+(?:->|>>)\s+(?P<outbound>[^\]\s]+)\]"
 )
 
 
@@ -30,9 +31,18 @@ class Collector:
         ]
 
     async def stop(self) -> None:
-        for t in self.tasks:
+        tasks, self.tasks = self.tasks, []
+        for t in tasks:
             t.cancel()
-        self.tasks = []
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def probe_port(self, tag: str) -> int | None:
+        try:
+            idx = db.list_node_tags().index(tag)
+        except ValueError:
+            return None
+        return config.PROBE_BASE + idx
 
     def on_core_start(self) -> None:
         self._prev_stats = None
@@ -128,8 +138,9 @@ class Collector:
             chunk = f.read()
             self._log_offset = f.tell()
         now = time.time()
+        rows = []
         for line in chunk.splitlines():
-            m = ACCESS_RE.search(line)
+            m = ACCESS_RE.search(line.strip())
             if not m:
                 continue
             inbound = m.group("inbound")
@@ -140,10 +151,21 @@ class Collector:
             inbound_tag = inbound
             if not str(src).startswith("127.") and not str(src).startswith("::1"):
                 inbound_tag = f"{inbound} ({src})"
-            db.insert_conn(
-                uuid.uuid4().hex, now, m.group("dest"), m.group("net"),
+            started = now
+            ts_text = m.group("ts")
+            if ts_text:
+                try:
+                    fmt = "%Y/%m/%d %H:%M:%S.%f" if "." in ts_text else "%Y/%m/%d %H:%M:%S"
+                    started = datetime.datetime.strptime(ts_text, fmt).timestamp()
+                except ValueError:
+                    started = now
+            cid = hashlib.sha1(line.strip().encode("utf-8", "replace")).hexdigest()[:20]
+            rows.append((
+                cid, started, m.group("dest"), m.group("net"),
                 m.group("outbound"), inbound_tag,
-            )
+            ))
+        if rows:
+            db.insert_conns(rows)
 
     # --- задержка до каждого узла через отдельный пробный SOCKS-вход ---
 

@@ -60,8 +60,14 @@
 
       <div class="panel">
         <h2>Узлы <span id="nodes-count" class="hint" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
-        <div class="row" style="margin-bottom:10px">
+        <div class="row" style="margin-bottom:10px;flex-wrap:wrap">
           <input id="nodes-filter" placeholder="Фильтр по названию или серверу…">
+          <select id="nodes-sort">
+            <option value="default">По порядку</option>
+            <option value="delay">Сначала быстрые</option>
+            <option value="name">По имени</option>
+          </select>
+          <label class="check"><input type="checkbox" id="auto-switch"> Автопереключение при сбоях</label>
         </div>
         <table>
           <thead><tr><th>Узел</th><th>Протокол</th><th>Сервер</th><th>Задержка</th><th></th></tr></thead>

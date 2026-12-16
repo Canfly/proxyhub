@@ -5,23 +5,9 @@ import shutil
 import time
 from pathlib import Path
 
-from . import config, db
+from . import config, db, pac
 
-TELEGRAM_DOMAINS = [
-    "telegram.org",
-    "telegram.me",
-    "telegram.space",
-    "telegram-cdn.org",
-    "cdn-telegram.org",
-    "t.me",
-    "telegram.dog",
-    "telesco.pe",
-    "telegra.ph",
-    "graph.org",
-    "tg.dev",
-    "tdesktop.com",
-    "desktop.telegram.org",
-]
+TELEGRAM_DOMAINS = pac.VPN_DOMAINS
 
 TELEGRAM_CIDRS = [
     "91.105.192.0/23",
@@ -120,6 +106,7 @@ def write_config(mode: str = "all") -> dict:
     cfg = build_config(mode)
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     config.TUN_CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+    db.secure_path(config.TUN_CONFIG)
     return cfg
 
 
@@ -204,12 +191,15 @@ async def start(mode: str = "all") -> dict:
     if rc != 0:
         raise RuntimeError(_explain_error(rc, err))
     db.set_setting("tun_mode", mode)
+    db.set_setting("tun_wanted", "1")
     db.add_event("info", f"TUN включён (режим: {mode})")
     _status_cache["ts"] = 0.0
     return await status(force=True)
 
 
 async def stop(quiet: bool = False) -> dict:
+    if not quiet:
+        db.set_setting("tun_wanted", "0")
     if not is_installed():
         return await status(force=True)
     if not await _is_active():

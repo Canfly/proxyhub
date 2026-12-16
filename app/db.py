@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -7,6 +8,17 @@ from contextlib import contextmanager
 from . import config
 
 _lock = threading.Lock()
+
+
+def secure_path(path, is_dir: bool = False) -> None:
+    """Ограничить права доступа к файлам с секретами/данными."""
+    try:
+        if is_dir:
+            os.chmod(path, 0o700)
+        elif os.path.exists(path):
+            os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS subs (
@@ -75,8 +87,19 @@ CREATE TABLE IF NOT EXISTS settings (
 
 def init() -> None:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    secure_path(config.DATA_DIR, is_dir=True)
     with _conn() as c:
         c.executescript(SCHEMA)
+    for p in (
+        config.DB_PATH,
+        config.HWID_FILE,
+        config.CORE_CONFIG,
+        config.CORE_LOG,
+        config.CORE_PID,
+        config.ACCESS_LOG,
+        config.TUN_CONFIG,
+    ):
+        secure_path(p)
 
 
 @contextmanager
@@ -84,6 +107,8 @@ def _conn():
     c = sqlite3.connect(config.DB_PATH, timeout=15)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA synchronous=NORMAL")
+    c.execute("PRAGMA busy_timeout=15000")
     try:
         yield c
         c.commit()
@@ -130,12 +155,16 @@ def delete_sub(sub_id: int) -> None:
 
 def replace_nodes(sub_id: int, nodes: list[dict]) -> int:
     execute("DELETE FROM nodes WHERE sub_id = ?", (sub_id,))
-    # на случай одинаковых тегов в одной подписке
+    # теги должны быть уникальны глобально: Xray-конфиг и метрики используют тег как ключ
+    taken = {
+        r["tag"]
+        for r in query("SELECT tag FROM nodes WHERE sub_id != ?", (sub_id,))
+    }
     unique: dict[str, dict] = {}
     for n in nodes:
         tag = n["tag"]
         base, i = tag, 2
-        while tag in unique:
+        while tag in unique or tag in taken:
             tag = f"{base} #{i}"
             i += 1
         if tag != n["tag"]:
@@ -151,6 +180,7 @@ def replace_nodes(sub_id: int, nodes: list[dict]) -> int:
         ],
     )
     execute("UPDATE subs SET node_count = ?, updated_at = ? WHERE id = ?", (len(nodes), now, sub_id))
+    secure_path(config.DB_PATH)
     return len(nodes)
 
 
@@ -159,6 +189,10 @@ def list_nodes() -> list[dict]:
     for r in rows:
         r["outbound"] = json.loads(r["outbound"])
     return rows
+
+
+def list_node_tags() -> list[str]:
+    return [r["tag"] for r in query("SELECT tag FROM nodes ORDER BY id")]
 
 
 # --- metrics ---------------------------------------------------------------
@@ -238,6 +272,13 @@ def insert_conn(cid: str, started: float, dest: str, network: str, outbound: str
     )
 
 
+def insert_conns(items: list[tuple]) -> None:
+    executemany(
+        "INSERT OR IGNORE INTO conns(id, started, dest, network, outbound, rule, up, down, closed) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0)",
+        items,
+    )
+
+
 def close_stale_conns(older_than: float = 120.0) -> None:
     now = time.time()
     execute("UPDATE conns SET closed = 1, closed_at = ? WHERE closed = 0 AND started < ?", (now, now - older_than))
@@ -251,6 +292,16 @@ def list_connections(limit: int = 100) -> list[dict]:
 
 def add_event(level: str, msg: str) -> None:
     execute("INSERT INTO events(ts, level, msg) VALUES (?, ?, ?)", (time.time(), level, msg))
+
+
+def add_events(items: list[tuple[str, str]]) -> None:
+    if not items:
+        return
+    now = time.time()
+    executemany(
+        "INSERT INTO events(ts, level, msg) VALUES (?, ?, ?)",
+        [(now, level, msg) for level, msg in items],
+    )
 
 
 def list_events(limit: int = 200, level: str | None = None) -> list[dict]:
@@ -271,3 +322,36 @@ def set_setting(key: str, value: str) -> None:
         "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (key, value),
     )
+
+
+# --- retention -------------------------------------------------------------
+
+def prune(days: int | None = None, vacuum: bool = False) -> dict:
+    """Удалить старые события/соединения/метрики, чтобы БД не росла бесконечно."""
+    days = days if days is not None else config.RETENTION_DAYS
+    cutoff = time.time() - days * 86400
+    deleted = {}
+    with _lock, _conn() as c:
+        for table, ts_col in (("events", "ts"), ("conns", "started"), ("traffic", "ts"), ("latency", "ts")):
+            cur = c.execute(f"DELETE FROM {table} WHERE {ts_col} < ?", (cutoff,))
+            deleted[table] = cur.rowcount or 0
+        # не держим больше 2000 последних событий даже за короткое время
+        c.execute(
+            "DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT 2000)"
+        )
+        c.execute(
+            "DELETE FROM conns WHERE id NOT IN (SELECT id FROM conns ORDER BY started DESC LIMIT 5000)"
+        )
+        c.execute("PRAGMA optimize")
+    secure_path(config.DB_PATH)
+    if vacuum:
+        try:
+            with _lock:
+                c = sqlite3.connect(config.DB_PATH, timeout=15)
+                try:
+                    c.execute("VACUUM")
+                finally:
+                    c.close()
+        except sqlite3.Error:
+            pass
+    return deleted

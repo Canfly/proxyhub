@@ -1,9 +1,10 @@
 import asyncio
 import time
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -27,9 +28,8 @@ class TunIn(BaseModel):
     mode: str = "all"
 
 
-class PacIn(BaseModel):
-    mode: str = "all"
-    host: str = ""
+class SettingsIn(BaseModel):
+    auto_switch: bool | None = None
 
 
 core = Core()
@@ -37,23 +37,280 @@ collector = Collector(core)
 discovery = Discovery()
 STARTED = time.time()
 
+_core_lock = asyncio.Lock()
+_tun_lock = asyncio.Lock()
+_subs_lock = asyncio.Lock()
+
+
+def _auto_switch_enabled() -> bool:
+    return db.get_setting("auto_switch", "1") == "1"
+
+
+def _mask_url(url: str) -> str:
+    if "://" not in url:
+        return url
+    try:
+        p = urlsplit(url)
+    except ValueError:
+        return "…"
+    host = p.hostname or ""
+    if p.port:
+        host = f"{host}:{p.port}"
+    return f"{p.scheme}://{host}/…"
+
+
+async def _start_core_impl(tag: str | None = None, mark_wanted: bool = True) -> dict:
+    """Запуск Xray; вызывать под _core_lock."""
+    nodes = db.list_nodes()
+    if not nodes:
+        raise RuntimeError("нет узлов — сначала добавьте подписку")
+    if config.DEMO:
+        return {"ok": True, "demo": True}
+    tags = [n["tag"] for n in nodes]
+    selected = tag if tag in tags else None
+    if selected is None:
+        if collector.selected in tags:
+            selected = collector.selected
+        elif db.get_setting("selected_tag", "") in tags:
+            selected = db.get_setting("selected_tag", "")
+        else:
+            selected = tags[0]
+    cfg = build_config(nodes, selected)
+    result = await core.start(cfg)
+    if not result.get("ok"):
+        raise RuntimeError(result.get("error", "не удалось запустить ядро"))
+    collector.selected = selected
+    db.set_setting("selected_tag", selected)
+    if mark_wanted:
+        db.set_setting("core_wanted", "1")
+    collector.on_core_start()
+    return result
+
+
+async def _start_core(tag: str | None = None) -> dict:
+    async with _core_lock:
+        try:
+            return await _start_core_impl(tag)
+        except RuntimeError as exc:
+            msg = str(exc)
+            code = 400 if "нет узлов" in msg else 500
+            raise HTTPException(code, msg) from exc
+
+
+async def _watchdog_loop() -> None:
+    """Следит за ядром: при падении останавливает TUN и перезапускает Xray."""
+    failures = 0
+    next_try = 0.0
+    while True:
+        await asyncio.sleep(2)
+        try:
+            if config.DEMO:
+                continue
+            if core.running:
+                failures = 0
+                continue
+            if db.get_setting("core_wanted", "0") != "1":
+                continue
+            if not db.list_node_tags():
+                continue
+            # без работающего ядра TUN только ломает сеть
+            if tun.is_installed():
+                try:
+                    st = await tun.status()
+                    if st.get("running"):
+                        db.add_event("warn", "watchdog: xray не работает — выключаю TUN")
+                        async with _tun_lock:
+                            await tun.stop(quiet=True)
+                except Exception as exc:
+                    db.add_event("error", f"watchdog/TUN: {exc}")
+            now = time.monotonic()
+            if now < next_try:
+                continue
+            try:
+                async with _core_lock:
+                    if core.running:
+                        continue
+                    await _start_core_impl(mark_wanted=False)
+                failures = 0
+                next_try = 0.0
+                db.add_event("info", "watchdog: xray перезапущен")
+                if db.get_setting("tun_wanted", "0") == "1" and tun.is_installed():
+                    async with _tun_lock:
+                        try:
+                            await tun.start(db.get_setting("tun_mode", "all"))
+                            db.add_event("info", "watchdog: TUN восстановлен")
+                        except RuntimeError as exc:
+                            db.add_event("error", f"watchdog: TUN не восстановлен: {exc}")
+            except Exception as exc:
+                failures += 1
+                next_try = now + min(30, 2 ** min(failures, 4))
+                db.add_event("error", f"watchdog: не удалось перезапустить xray: {exc}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            db.add_event("error", f"watchdog: {exc}")
+
+
+async def _auto_switch_loop() -> None:
+    """Проверяет выбранный узел и при устойчивых сбоях переключает на лучший живой."""
+    failures = 0
+    last_tag = ""
+    while True:
+        await asyncio.sleep(config.AUTO_SWITCH_INTERVAL)
+        try:
+            if config.DEMO or not core.running:
+                failures = 0
+                last_tag = ""
+                continue
+            if not _auto_switch_enabled():
+                failures = 0
+                last_tag = ""
+                continue
+            tags = db.list_node_tags()
+            if not tags:
+                continue
+            tag = collector.selected
+            if tag not in tags:
+                tag = tags[0]
+                collector.selected = tag
+                db.set_setting("selected_tag", tag)
+            if tag != last_tag:
+                failures = 0
+                last_tag = tag
+            port = collector.probe_port(tag)
+            if port is None:
+                continue
+            delay = await collector._probe(port)
+            if delay is not None:
+                failures = 0
+                continue
+            failures += 1
+            if failures < config.AUTO_SWITCH_FAILS:
+                db.add_event("warn", f"узел {tag}: нет ответа ({failures}/{config.AUTO_SWITCH_FAILS})")
+                continue
+
+            lat = db.latency_latest()
+            candidates = []
+            for t in tags:
+                if t == tag:
+                    continue
+                row = lat.get(t) or {}
+                if row.get("ok") and row.get("delay_ms") is not None:
+                    candidates.append((int(row["delay_ms"]), t))
+            if not candidates:
+                db.add_event("warn", "автопереключение: нет других живых узлов")
+                failures = 0
+                continue
+            candidates.sort()
+            new_tag, best_delay = candidates[0][1], candidates[0][0]
+            async with _core_lock:
+                if collector.selected != tag:
+                    failures = 0
+                    continue
+                db.add_event(
+                    "warn",
+                    f"автопереключение: {tag} → {new_tag} (задержка {best_delay} мс)",
+                )
+                try:
+                    await _start_core_impl(new_tag)
+                except Exception as exc:
+                    db.add_event("error", f"автопереключение не удалось: {exc}")
+                    failures = 0
+                    continue
+            failures = 0
+            last_tag = new_tag
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            db.add_event("error", f"auto-switch: {exc}")
+
+
+async def _prune_loop() -> None:
+    while True:
+        await asyncio.sleep(600)
+        try:
+            await asyncio.to_thread(db.prune)
+        except Exception as exc:
+            db.add_event("error", f"prune: {exc}")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init()
+    try:
+        await asyncio.to_thread(db.prune, None, True)
+    except Exception as exc:
+        db.add_event("warn", f"prune при старте: {exc}")
     if config.DEMO:
         _seed_demo()
+
+    # восстановить выбранный узел
+    saved = db.get_setting("selected_tag", "")
+    tags = db.list_node_tags()
+    if saved and saved in tags:
+        collector.selected = saved
+    elif tags:
+        collector.selected = tags[0]
+
+    adopted = await core.adopt()
+    if adopted:
+        collector.on_core_start()
+        if collector.selected not in tags and tags:
+            collector.selected = tags[0]
+    elif (
+        not config.DEMO
+        and db.get_setting("core_wanted", "0") == "1"
+        and tags
+    ):
+        try:
+            async with _core_lock:
+                await _start_core_impl(mark_wanted=False)
+        except Exception as exc:
+            db.add_event("error", f"автозапуск ядра: {exc}")
+
+    if (
+        not config.DEMO
+        and db.get_setting("tun_wanted", "0") == "1"
+        and core.running
+        and tun.is_installed()
+    ):
+        try:
+            async with _tun_lock:
+                await tun.start(db.get_setting("tun_mode", "all"))
+        except Exception as exc:
+            db.add_event("error", f"автозапуск TUN: {exc}")
+
     await collector.start()
     await discovery.start()
-    yield
-    await discovery.stop()
-    await collector.stop()
-    await tun.stop(quiet=True)
-    await core.stop()
+    watchdog = asyncio.create_task(_watchdog_loop())
+    auto_switch = asyncio.create_task(_auto_switch_loop())
+    pruner = asyncio.create_task(_prune_loop())
+    try:
+        yield
+    finally:
+        for t in (watchdog, auto_switch, pruner):
+            t.cancel()
+        await asyncio.gather(watchdog, auto_switch, pruner, return_exceptions=True)
+        await discovery.stop()
+        await collector.stop()
+        # ВАЖНО: Xray и TUN при остановке панели не останавливаем —
+        # прокси и VPN должны продолжать работать. Остановка — только кнопкой.
 
 
 app = FastAPI(title="ProxyHub", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=config.STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    if not config.PASSWORD:
+        return await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/static/") or path in ("/pac", "/wpad.dat"):
+        return await call_next(request)
+    if request.headers.get("x-proxyhub-password") == config.PASSWORD:
+        return await call_next(request)
+    return JSONResponse({"detail": "требуется пароль панели"}, status_code=401)
 
 
 @app.get("/")
@@ -63,12 +320,12 @@ async def index():
 
 @app.get("/api/state")
 async def state():
-    nodes = db.list_nodes()
+    tags = db.list_node_tags()
     return {
         "core_running": core.running,
         "core_bin": config.CORE_BIN,
         "demo": config.DEMO,
-        "nodes": len(nodes),
+        "nodes": len(tags),
         "subs": len(db.list_subs()),
         "selected": collector.selected,
         "socks_port": config.SOCKS_PORT,
@@ -77,12 +334,15 @@ async def state():
         "traffic": collector._last_traffic,
         "tun": await tun.status(),
         "discovery": discovery.status(),
+        "auto_switch": _auto_switch_enabled(),
+        "auth_required": bool(config.PASSWORD),
         "uptime": int(time.time() - STARTED),
     }
 
 
 @app.get("/api/overview")
 async def overview(minutes: int = 30):
+    minutes = max(1, min(minutes, 24 * 60))
     lat = db.latency_latest()
     nodes = []
     for n in db.list_nodes():
@@ -94,17 +354,18 @@ async def overview(minutes: int = 30):
         "nodes": nodes,
         "traffic": db.traffic_series(minutes * 60),
         "selected": collector.selected,
+        "auto_switch": _auto_switch_enabled(),
     }
 
 
 @app.get("/api/connections")
 async def connections(limit: int = 100):
-    return db.list_connections(limit)
+    return db.list_connections(max(1, min(limit, 1000)))
 
 
 @app.get("/api/logs")
 async def logs(limit: int = 200, level: str | None = None):
-    return db.list_events(limit, level)
+    return db.list_events(max(1, min(limit, 1000)), level)
 
 
 @app.delete("/api/logs")
@@ -113,9 +374,39 @@ async def clear_logs():
     return {"ok": True}
 
 
+@app.get("/api/settings")
+async def get_settings():
+    return {
+        "auto_switch": _auto_switch_enabled(),
+        "core_wanted": db.get_setting("core_wanted", "0") == "1",
+        "tun_wanted": db.get_setting("tun_wanted", "0") == "1",
+    }
+
+
+@app.post("/api/settings")
+async def set_settings(body: SettingsIn):
+    if body.auto_switch is not None:
+        db.set_setting("auto_switch", "1" if body.auto_switch else "0")
+        db.add_event("info", f"автопереключение узлов: {'вкл' if body.auto_switch else 'выкл'}")
+    return {
+        "auto_switch": _auto_switch_enabled(),
+        "core_wanted": db.get_setting("core_wanted", "0") == "1",
+        "tun_wanted": db.get_setting("tun_wanted", "0") == "1",
+    }
+
+
 @app.get("/api/subs")
 async def subs():
-    return db.list_subs()
+    out = []
+    for s in db.list_subs():
+        out.append({
+            "id": s["id"],
+            "name": s["name"],
+            "url_masked": _mask_url(s["url"]),
+            "updated_at": s["updated_at"],
+            "node_count": s["node_count"],
+        })
+    return out
 
 
 @app.post("/api/subs")
@@ -129,11 +420,15 @@ async def add_sub(body: SubIn):
     except Exception as exc:
         db.add_event("error", f"подписка {name}: {exc}")
         raise HTTPException(400, f"не удалось загрузить подписку: {exc}") from exc
-    sub_id = db.upsert_sub(url, name)
-    db.replace_nodes(sub_id, nodes)
+    async with _subs_lock:
+        sub_id = db.upsert_sub(url, name)
+        db.replace_nodes(sub_id, nodes)
     db.add_event("info", f"подписка {name}: загружено узлов — {len(nodes)}")
-    if core.running and not config.DEMO:
-        await _start_core()
+    if core.running and not config.DEMO or (db.get_setting("core_wanted", "0") == "1" and not config.DEMO):
+        try:
+            await _start_core()
+        except HTTPException as exc:
+            db.add_event("error", f"перезапуск ядра после добавления подписки: {exc.detail}")
     return {"id": sub_id, "nodes": len(nodes)}
 
 
@@ -148,34 +443,35 @@ async def refresh_sub(sub_id: int):
     except Exception as exc:
         db.add_event("error", f"подписка {sub['name']}: {exc}")
         raise HTTPException(400, str(exc)) from exc
-    db.replace_nodes(sub_id, nodes)
+    async with _subs_lock:
+        db.replace_nodes(sub_id, nodes)
     db.add_event("info", f"подписка {sub['name']}: обновлено, узлов — {len(nodes)}")
-    if core.running and not config.DEMO:
-        await _start_core()
+    if core.running and not config.DEMO or (db.get_setting("core_wanted", "0") == "1" and not config.DEMO):
+        try:
+            await _start_core()
+        except HTTPException as exc:
+            db.add_event("error", f"перезапуск ядра после обновления подписки: {exc.detail}")
     return {"nodes": len(nodes)}
 
 
 @app.delete("/api/subs/{sub_id}")
 async def del_sub(sub_id: int):
-    db.delete_sub(sub_id)
+    async with _subs_lock:
+        db.delete_sub(sub_id)
+    if core.running and not config.DEMO:
+        if db.list_node_tags():
+            try:
+                await _start_core()
+            except HTTPException as exc:
+                db.add_event("error", f"перезапуск ядра после удаления подписки: {exc.detail}")
+        else:
+            async with _core_lock:
+                async with _tun_lock:
+                    await tun.stop(quiet=True)
+                db.set_setting("core_wanted", "0")
+                db.set_setting("tun_wanted", "0")
+                await core.stop()
     return {"ok": True}
-
-
-async def _start_core(tag: str | None = None) -> dict:
-    nodes = db.list_nodes()
-    if not nodes:
-        raise HTTPException(400, "нет узлов — сначала добавьте подписку")
-    if config.DEMO:
-        return {"ok": True, "demo": True}
-    tags = [n["tag"] for n in nodes]
-    selected = tag if tag in tags else (collector.selected if collector.selected in tags else tags[0])
-    cfg = build_config(nodes, selected)
-    result = await core.start(cfg)
-    if not result.get("ok"):
-        raise HTTPException(500, result.get("error", "не удалось запустить ядро"))
-    collector.selected = selected
-    collector.on_core_start()
-    return result
 
 
 @app.post("/api/core/start")
@@ -185,22 +481,30 @@ async def core_start():
 
 @app.post("/api/core/stop")
 async def core_stop():
-    # без работающего ядра TUN только сломает сеть — выключаем его первым
-    await tun.stop(quiet=True)
-    await core.stop()
+    async with _core_lock:
+        async with _tun_lock:
+            await tun.stop(quiet=True)
+        db.set_setting("core_wanted", "0")
+        db.set_setting("tun_wanted", "0")
+        await core.stop()
     return {"ok": True}
 
 
 @app.post("/api/core/select")
 async def core_select(body: SelectIn):
-    tags = [n["tag"] for n in db.list_nodes()]
-    if body.tag not in tags:
-        raise HTTPException(404, "узел не найден")
-    db.add_event("info", f"выбран узел: {body.tag}")
-    if core.running or config.DEMO:
-        await _start_core(body.tag)
-    else:
-        collector.selected = body.tag
+    async with _core_lock:
+        tags = db.list_node_tags()
+        if body.tag not in tags:
+            raise HTTPException(404, "узел не найден")
+        db.add_event("info", f"выбран узел: {body.tag}")
+        if (core.running or config.DEMO) and not config.DEMO:
+            try:
+                await _start_core_impl(body.tag)
+            except RuntimeError as exc:
+                raise HTTPException(500, str(exc)) from exc
+        else:
+            collector.selected = body.tag
+            db.set_setting("selected_tag", body.tag)
     return {"ok": True, "selected": collector.selected}
 
 
@@ -215,22 +519,24 @@ async def tun_start(body: TunIn):
         raise HTTPException(400, "в демо-режиме TUN недоступен")
     if not core.running:
         raise HTTPException(400, "сначала запустите ядро")
-    try:
-        return await tun.start(body.mode)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except RuntimeError as exc:
-        db.add_event("error", f"TUN: {exc}")
-        raise HTTPException(500, str(exc)) from exc
+    async with _tun_lock:
+        try:
+            return await tun.start(body.mode)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except RuntimeError as exc:
+            db.add_event("error", f"TUN: {exc}")
+            raise HTTPException(500, str(exc)) from exc
 
 
 @app.post("/api/tun/stop")
 async def tun_stop():
-    try:
-        return await tun.stop()
-    except RuntimeError as exc:
-        db.add_event("error", f"TUN: {exc}")
-        raise HTTPException(500, str(exc)) from exc
+    async with _tun_lock:
+        try:
+            return await tun.stop()
+        except RuntimeError as exc:
+            db.add_event("error", f"TUN: {exc}")
+            raise HTTPException(500, str(exc)) from exc
 
 
 @app.get("/pac")
@@ -243,7 +549,10 @@ async def pac_file(mode: str = "all", host: str | None = None):
     return PlainTextResponse(
         text,
         media_type="application/x-ns-proxy-autoconfig",
-        headers={"Content-Disposition": f'attachment; filename="proxyhub-{mode}.pac"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="proxyhub-{mode}.pac"',
+            "Cache-Control": "no-cache",
+        },
     )
 
 
@@ -263,12 +572,12 @@ async def wpad_file(mode: str = "all", host: str | None = None):
 
 @app.get("/api/pac")
 async def pac_info(mode: str = "all", host: str | None = None):
-    resolved_host = pac.proxy_host(host)
-    lan_ip = pac.lan_ip()
     try:
+        resolved_host = pac.proxy_host(host)
         text = pac.build_pac(mode, host)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    lan_ip = pac.lan_ip()
     return {
         "mode": mode,
         "host": resolved_host,
@@ -291,6 +600,7 @@ async def pac_info(mode: str = "all", host: str | None = None):
 
 @app.get("/api/nodes/{tag}/history")
 async def node_history(tag: str, minutes: int = 60):
+    minutes = max(1, min(minutes, 7 * 24 * 60))
     return db.latency_history(tag, minutes * 60)
 
 

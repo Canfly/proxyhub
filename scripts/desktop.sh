@@ -14,6 +14,7 @@ if ! curl -fsS --max-time 2 "${URL}api/state" >/dev/null 2>&1; then
   if command -v socat >/dev/null 2>&1; then
     pkill -f "socat TCP-LISTEN:${PORT}" 2>/dev/null || true
   fi
+  mkdir -p data
   setsid nohup ./scripts/run.sh >> data/server.log 2>&1 < /dev/null &
   for _ in $(seq 1 40); do
     sleep 0.25

@@ -157,6 +157,16 @@ td.num { font-variant-numeric: tabular-nums; }
   font-size: 13px;
 }
 .btn-link:hover { filter: brightness(1.1); }
+.row label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.row label.check input { flex: none; padding: 0; }
 
 .hint { color: var(--muted); font-size: 12px; }
 .hidden { display: none; }

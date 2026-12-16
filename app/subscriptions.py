@@ -14,13 +14,16 @@ WARN_MARKERS = ("не поддерживает", "Используйте при�
 
 
 def get_hwid() -> str:
+    from . import db
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     if config.HWID_FILE.exists():
         value = config.HWID_FILE.read_text().strip()
         if value:
+            db.secure_path(config.HWID_FILE)
             return value
     hwid = str(uuid.uuid4())
     config.HWID_FILE.write_text(hwid)
+    db.secure_path(config.HWID_FILE)
     return hwid
 
 

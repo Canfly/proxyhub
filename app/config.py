@@ -8,11 +8,21 @@ BIN_DIR = ROOT / "bin"
 
 DB_PATH = DATA_DIR / "proxyhub.db"
 CORE_CONFIG = DATA_DIR / "xray.json"
+CORE_LOG = DATA_DIR / "xray.log"
+CORE_PID = DATA_DIR / "xray.pid"
 ACCESS_LOG = DATA_DIR / "access.log"
 HWID_FILE = DATA_DIR / "hwid"
 
 CORE_BIN = os.environ.get("PROXYHUB_CORE", str(BIN_DIR / "xray"))
 ASSET_DIR = os.environ.get("XRAY_LOCATION_ASSET", str(BIN_DIR))
+XRAY_LOGLEVEL = os.environ.get("PROXYHUB_XRAY_LOGLEVEL", "warning")
+RETENTION_DAYS = int(os.environ.get("PROXYHUB_RETENTION_DAYS", "7"))
+ACCESS_LOG_MAX_MB = int(os.environ.get("PROXYHUB_ACCESS_LOG_MAX_MB", "10"))
+CORE_LOG_MAX_MB = int(os.environ.get("PROXYHUB_CORE_LOG_MAX_MB", "5"))
+AUTO_SWITCH_INTERVAL = float(os.environ.get("PROXYHUB_AUTO_SWITCH_INTERVAL", "6"))
+AUTO_SWITCH_FAILS = int(os.environ.get("PROXYHUB_AUTO_SWITCH_FAILS", "2"))
+# необязательный пароль для панели/API (пусто = без пароля)
+PASSWORD = os.environ.get("PROXYHUB_PASSWORD", "")
 SINGBOX_BIN = os.environ.get("PROXYHUB_SINGBOX", str(BIN_DIR / "sing-box"))
 TUN_CONFIG = DATA_DIR / "tun.json"
 TUN_SERVICE = os.environ.get("PROXYHUB_TUN_SERVICE", "proxyhub-tun")

@@ -1,7 +1,13 @@
 """Генерация PAC-файла для других клиентов (браузеры, мобильные, устройства в LAN)."""
+import re
 import socket
 
 from . import config
+
+_HOST_RE = re.compile(
+    r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
 
 # Домены, которые уходят через прокси в режиме "telegram"
 VPN_DOMAINS = [
@@ -84,11 +90,10 @@ def lan_ip() -> str:
 
 def proxy_host(host: str | None = None) -> str:
     """Адрес прокси, который попадёт в PAC: явный, из env или LAN-IP."""
-    if host:
-        return host.strip()
-    if config.PROXY_HOST:
-        return config.PROXY_HOST
-    return lan_ip()
+    h = host.strip() if host else (config.PROXY_HOST or lan_ip())
+    if not _HOST_RE.match(h):
+        raise ValueError("некорректный адрес прокси для PAC")
+    return h
 
 
 def build_pac(mode: str = "all", host: str | None = None) -> str:
@@ -119,11 +124,14 @@ def build_pac(mode: str = "all", host: str | None = None) -> str:
 function FindProxyForURL(url, host) {{
   host = host.toLowerCase();
   if (isPlainHostName(host) || host === 'localhost' ||
-      shExpMatch(host, '*.local') || shExpMatch(host, '127.*') ||
-      shExpMatch(host, '10.*') || shExpMatch(host, '192.168.*') ||
+      shExpMatch(host, '*.local') || shExpMatch(host, '*.lan') ||
+      shExpMatch(host, '127.*') || shExpMatch(host, '10.*') ||
+      shExpMatch(host, '169.254.*') || shExpMatch(host, '192.168.*') ||
       shExpMatch(host, '172.16.*') || shExpMatch(host, '172.17.*') ||
       shExpMatch(host, '172.18.*') || shExpMatch(host, '172.19.*') ||
-      shExpMatch(host, '172.2?.*') || shExpMatch(host, '172.3[01].*'))
+      shExpMatch(host, '172.2?.*') || shExpMatch(host, '172.3[01].*') ||
+      host === '::1' || shExpMatch(host, 'fc*:*') || shExpMatch(host, 'fd*:*') ||
+      shExpMatch(host, 'fe80:*'))
     return 'DIRECT';
 {match}
   return 'DIRECT';
