@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from . import config, db, pac, tun
 from .collector import Collector, _DEMO_TAGS
 from .core import Core, build_config
+from .discovery import Discovery
 from .subscriptions import fetch_subscription
 
 
@@ -33,6 +34,7 @@ class PacIn(BaseModel):
 
 core = Core()
 collector = Collector(core)
+discovery = Discovery()
 STARTED = time.time()
 
 
@@ -42,7 +44,9 @@ async def lifespan(app: FastAPI):
     if config.DEMO:
         _seed_demo()
     await collector.start()
+    await discovery.start()
     yield
+    await discovery.stop()
     await collector.stop()
     await tun.stop(quiet=True)
     await core.stop()
@@ -72,6 +76,7 @@ async def state():
         "api_port": config.API_PORT,
         "traffic": collector._last_traffic,
         "tun": await tun.status(),
+        "discovery": discovery.status(),
         "uptime": int(time.time() - STARTED),
     }
 
@@ -242,16 +247,45 @@ async def pac_file(mode: str = "all", host: str | None = None):
     )
 
 
+@app.get("/wpad.dat")
+async def wpad_file(mode: str = "all", host: str | None = None):
+    """WPAD-файл для автообнаружения прокси (DHCP option 252 / wpad)."""
+    try:
+        text = pac.build_pac(mode, host)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return PlainTextResponse(
+        text,
+        media_type="application/x-ns-proxy-autoconfig",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 @app.get("/api/pac")
 async def pac_info(mode: str = "all", host: str | None = None):
+    resolved_host = pac.proxy_host(host)
+    lan_ip = pac.lan_ip()
+    try:
+        text = pac.build_pac(mode, host)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return {
         "mode": mode,
-        "host": pac.proxy_host(host),
-        "lan_ip": pac.lan_ip(),
+        "host": resolved_host,
+        "lan_ip": lan_ip,
         "http_port": config.HTTP_PORT,
         "socks_port": config.SOCKS_PORT,
+        "web_port": config.WEB_PORT,
         "modes": list(pac.PAC_MODES),
-        "text": pac.build_pac(mode, host),
+        "text": text,
+        "lan_url": f"http://{resolved_host}:{config.WEB_PORT}/pac?mode={mode}",
+        "mdns_host": discovery.HOST,
+        "mdns_url": f"http://{discovery.HOST}:{config.WEB_PORT}/pac?mode={mode}",
+        "wpad_urls": [
+            f"http://{discovery.HOST}:{config.WEB_PORT}/wpad.dat",
+            f"http://{lan_ip}:{config.WEB_PORT}/wpad.dat",
+        ],
+        "mdns": discovery.status(),
     }
 
 

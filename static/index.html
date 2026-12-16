@@ -135,8 +135,13 @@
         <div class="hint" id="pac-hint" style="margin-top:8px"></div>
         <pre id="pac-text" class="logs" style="margin-top:10px;height:260px"></pre>
         <div class="hint" style="margin-top:8px">
-          Укажите URL PAC в настройках прокси клиента (браузер, система, телефон):
-          <span class="mono" id="pac-url"></span>. Прокси должны быть доступны из LAN — это порты HTTP/SOCKS на 0.0.0.0.
+          URL PAC для клиентов: <span class="mono" id="pac-url"></span><br>
+          То же по имени mDNS: <span class="mono" id="pac-mdns"></span><br>
+          WPAD (DHCP option 252 / автообнаружение прокси): <span class="mono" id="wpad-url"></span>
+        </div>
+        <div class="hint" id="mdns-hint" style="margin-top:4px"></div>
+        <div class="hint" style="margin-top:4px">
+          Прокси доступны из LAN: HTTP :2081, SOCKS5 :2080 (без пароля).
         </div>
       </div>
     </section>

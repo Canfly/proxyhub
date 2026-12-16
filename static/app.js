@@ -278,10 +278,16 @@ async function renderPac() {
   const data = await getJSON(`/api/pac?mode=${encodeURIComponent(mode)}&host=${encodeURIComponent(host)}`);
   $("#pac-text").textContent = data.text;
   $("#pac-hint").textContent = `Клиенты должны ходить на ${data.host} — HTTP-прокси :${data.http_port}, SOCKS5 :${data.socks_port}`;
-  const base = location.origin;
-  const url = `${base}/pac?mode=${encodeURIComponent(mode)}${host ? `&host=${encodeURIComponent(host)}` : ""}`;
-  $("#pac-url").textContent = url;
-  $("#pac-link").href = url;
+  $("#pac-url").textContent = data.lan_url;
+  $("#pac-mdns").textContent = data.mdns_url;
+  $("#wpad-url").textContent = data.wpad_urls[0];
+  const mdns = $("#mdns-hint");
+  if (data.mdns && data.mdns.active) {
+    mdns.textContent = `Avahi/mDNS: объявлены ${data.mdns.host} и сервис ${data.mdns.service} (${data.mdns.type}, порт ${data.web_port})`;
+  } else {
+    mdns.textContent = "Avahi/mDNS не активен: нет avahi-publish или avahi-daemon";
+  }
+  $("#pac-link").href = data.lan_url;
 }
 
 async function tick() {
@@ -350,8 +356,9 @@ $("#btn-pac-build").onclick = () => renderPac().catch((e) => alert(e.message));
 $("#pac-mode").onchange = () => renderPac().catch((e) => alert(e.message));
 $("#pac-host").addEventListener("change", () => renderPac().catch((e) => alert(e.message)));
 $("#btn-pac-copy").onclick = async () => {
-  try { await navigator.clipboard.writeText($("#pac-url").textContent); $("#btn-pac-copy").textContent = "Скопировано"; setTimeout(() => ($("#btn-pac-copy").textContent = "Копировать URL"), 1200); }
-  catch (_) { alert($("#pac-url").textContent); }
+  const text = $("#pac-url").textContent;
+  try { await navigator.clipboard.writeText(text); $("#btn-pac-copy").textContent = "Скопировано"; setTimeout(() => ($("#btn-pac-copy").textContent = "Копировать URL"), 1200); }
+  catch (_) { alert(text); }
 };
 
 $("#btn-clear-logs").onclick = async () => {

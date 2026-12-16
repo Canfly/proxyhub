@@ -19,10 +19,10 @@
 ```bash
 cd ~/src/proxyhub
 uv sync
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8090
+./scripts/run.sh
 ```
 
-Открыть: <http://127.0.0.1:8090>
+Панель слушает `0.0.0.0:8090` (нужно для PAC/WPAD/WPAD и других устройств в LAN). Открыть локально: <http://127.0.0.1:8090>, из LAN: `http://192.168.199.101:8090` или `http://proxyhub.local:8090`. Если доступ из LAN не нужен, запускайте с `--host 127.0.0.1`.
 
 Демо-режим без ядра:
 
@@ -39,6 +39,22 @@ PROXYHUB_DEMO=1 uv run uvicorn app.main:app --host 127.0.0.1 --port 8090
 ```bash
 curl -x socks5h://127.0.0.1:2080 https://api.telegram.org
 ```
+
+## PAC, WPAD и обнаружение в LAN
+
+Прокси Xray слушает `0.0.0.0:2080` (SOCKS5) и `0.0.0.0:2081` (HTTP), поэтому им можно пользоваться с других устройств в локальной сети. В панели на вкладке **PAC** можно выбрать режим (`all` — весь трафик, `telegram` — только Telegram), увидеть готовый PAC-скрипт и скопировать URL.
+
+- PAC: `/pac?mode=all` и `/pac?mode=telegram`
+- WPAD (для автообнаружения прокси и DHCP option 252): `/wpad.dat` (режим `all`, можно `?mode=telegram`)
+- Avahi/mDNS (Bonjour): панель сама публикует имя `proxyhub.local` и сервис `ProxyHub` (`_http._tcp`) с TXT-записями `path=/pac?mode=all`, `wpad=/wpad.dat`, `http=2081`, `socks=2080`. Нужен установленный и запущенный `avahi-daemon`; без него панель работает как обычно.
+- Чтобы PAC/WPAD были доступны другим устройствам, панель должна слушать LAN-интерфейс:
+  ```bash
+  uv run uvicorn app.main:app --host 0.0.0.0 --port 8090
+  ```
+  После этого URL для клиентов: `http://192.168.199.101:8090/pac?mode=all` или `http://proxyhub.local:8090/pac?mode=all`.
+- Для WPAD на роутере можно прописать DHCP option 252: `http://proxyhub.local:8090/wpad.dat` (если роутер поддерживает). Тогда клиенты с «Автоматически определять настройки прокси» подхватят настройки сами.
+
+Адрес в PAC-файле можно переопределить: `host=...` в запросе (`/pac?mode=all&host=192.168.199.101`) или переменной окружения `PROXYHUB_PROXY_HOST`.
 
 ## TUN-режим (весь трафик системы)
 
@@ -72,6 +88,8 @@ app/subscriptions.py  загрузка подписки с заголовкам�
 app/core.py           генерация конфига Xray, запуск ядра, чтение логов
 app/collector.py      фоновые циклы: трафик (StatsService), соединения (access.log), задержки (пробные порты)
 app/tun.py            генерация конфига sing-box для TUN и управление сервисом proxyhub-tun
+app/pac.py            генерация PAC-файла и определение LAN-IP
+app/discovery.py      публикация proxyhub.local и сервиса ProxyHub через Avahi/mDNS
 app/main.py           FastAPI: REST API и раздача панели
 static/               интерфейс: index.html, app.js, style.css
 scripts/setup-tun.sh  однократная настройка TUN (systemd + sudoers, нужен root)
@@ -93,6 +111,7 @@ bin/                  Xray, sing-box, geo-базы
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
 | `PROXYHUB_CORE` | `bin/xray` | путь к бинарнику ядра |
+| `PROXYHUB_PROXY_HOST` | LAN-IP | адрес прокси в PAC-файле |
 | `PROXYHUB_SINGBOX` | `bin/sing-box` | путь к sing-box для TUN |
 | `PROXYHUB_TUN_SERVICE` | `proxyhub-tun` | имя systemd-сервиса TUN |
 | `PROXYHUB_SOCKS_PORT` | `2080` | SOCKS5-порт |
