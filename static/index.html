@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProxyHub</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">Proxy<span>Hub</span></div>
+    <div id="status" class="pill">проверка…</div>
+    <div class="spacer"></div>
+    <button id="btn-start">Запустить</button>
+    <button id="btn-stop" class="ghost">Остановить</button>
+  </header>
+
+  <nav>
+    <button class="tab active" data-tab="overview">Обзор</button>
+    <button class="tab" data-tab="conns">Соединения</button>
+    <button class="tab" data-tab="logs">Логи</button>
+    <button class="tab" data-tab="subs">Подписки</button>
+  </nav>
+
+  <main>
+    <section id="tab-overview">
+      <div class="cards">
+        <div class="card"><div class="label">Скачивание</div><div class="value" id="m-down">—</div></div>
+        <div class="card"><div class="label">Отдача</div><div class="value" id="m-up">—</div></div>
+        <div class="card"><div class="label">Активный узел</div><div class="value" id="m-node" style="font-size:15px">—</div></div>
+        <div class="card"><div class="label">Прокси</div><div class="value mono" id="m-port" style="font-size:15px">—</div></div>
+      </div>
+
+      <div class="panel">
+        <h2>TUN-режим — трафик всей системы</h2>
+        <div class="row">
+          <button id="btn-tun-all">Весь трафик через VPN</button>
+          <button id="btn-tun-tg" class="ghost">Только Telegram</button>
+          <button id="btn-tun-stop" class="ghost">Выключить TUN</button>
+          <span id="tun-status" class="badge muted">проверка…</span>
+        </div>
+        <div class="hint" id="tun-hint" style="margin-top:8px">
+          Требуется однократная настройка (root): <code>sudo bash scripts/setup-tun.sh</code>.
+          После неё кнопки работают без пароля.
+        </div>
+        <div class="hint" style="margin-top:6px">
+          «Весь трафик» гонит всё через выбранный узел; «Только Telegram» — через VPN идут домены и IP Telegram, остальное напрямую.
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Трафик за последние 30 минут</h2>
+        <canvas id="chart"></canvas>
+        <div class="hint" style="margin-top:8px">
+          <span style="color:#4f8cff">■</span> скачивание
+          <span style="color:#35c48a;margin-left:12px">■</span> отдача
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Узлы <span id="nodes-count" class="hint" style="text-transform:none;letter-spacing:0;font-weight:400"></span></h2>
+        <div class="row" style="margin-bottom:10px">
+          <input id="nodes-filter" placeholder="Фильтр по названию или серверу…">
+        </div>
+        <table>
+          <thead><tr><th>Узел</th><th>Протокол</th><th>Сервер</th><th>Задержка</th><th></th></tr></thead>
+          <tbody id="nodes"></tbody>
+        </table>
+        <div class="hint" id="nodes-empty" style="margin-top:10px">Узлов нет. Добавьте подписку на вкладке «Подписки».</div>
+      </div>
+    </section>
+
+    <section id="tab-conns" class="hidden">
+      <div class="panel">
+        <h2>Соединения</h2>
+        <table>
+          <thead><tr><th>Начало</th><th>Назначение</th><th>Сеть</th><th>Узел</th><th>Вход</th><th>Статус</th></tr></thead>
+          <tbody id="conns"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-logs" class="hidden">
+      <div class="panel">
+        <h2>Логи ядра</h2>
+        <div class="row" style="margin-bottom:10px">
+          <button class="tab small" data-level="">Все</button>
+          <button class="tab small" data-level="info">info</button>
+          <button class="tab small" data-level="warn">warn</button>
+          <button class="tab small" data-level="error">error</button>
+          <button class="tab small" data-level="debug">debug</button>
+          <div class="spacer"></div>
+          <button id="btn-clear-logs" class="ghost small">Очистить</button>
+        </div>
+        <div class="logs" id="logs"></div>
+      </div>
+    </section>
+
+    <section id="tab-subs" class="hidden">
+      <div class="panel">
+        <h2>Добавить подписку</h2>
+        <div class="row">
+          <input id="sub-url" placeholder="https://example.com/sub/…">
+          <input id="sub-name" placeholder="Название" style="max-width:200px">
+          <button id="btn-add-sub">Добавить</button>
+        </div>
+        <div class="hint" style="margin-top:8px">
+          Поддерживаются base64-списки vmess/vless/trojan/ss и JSON-конфиги Xray (включая XHTTP).
+          В подписку отправляются заголовки Happ и постоянный HWID.
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Мои подписки</h2>
+        <table>
+          <thead><tr><th>Название</th><th>URL</th><th>Узлов</th><th>Обновлено</th><th></th></tr></thead>
+          <tbody id="subs"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

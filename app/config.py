@@ -1,0 +1,28 @@
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+STATIC_DIR = ROOT / "static"
+BIN_DIR = ROOT / "bin"
+
+DB_PATH = DATA_DIR / "proxyhub.db"
+CORE_CONFIG = DATA_DIR / "xray.json"
+ACCESS_LOG = DATA_DIR / "access.log"
+HWID_FILE = DATA_DIR / "hwid"
+
+CORE_BIN = os.environ.get("PROXYHUB_CORE", str(BIN_DIR / "xray"))
+ASSET_DIR = os.environ.get("XRAY_LOCATION_ASSET", str(BIN_DIR))
+SINGBOX_BIN = os.environ.get("PROXYHUB_SINGBOX", str(BIN_DIR / "sing-box"))
+TUN_CONFIG = DATA_DIR / "tun.json"
+TUN_SERVICE = os.environ.get("PROXYHUB_TUN_SERVICE", "proxyhub-tun")
+TUN_UNIT_PATH = "/etc/systemd/system/proxyhub-tun.service"
+
+LISTEN_HOST = "127.0.0.1"
+SOCKS_PORT = int(os.environ.get("PROXYHUB_SOCKS_PORT", "2080"))
+HTTP_PORT = int(os.environ.get("PROXYHUB_HTTP_PORT", "2081"))
+API_PORT = int(os.environ.get("PROXYHUB_API_PORT", "10085"))
+PROBE_BASE = int(os.environ.get("PROXYHUB_PROBE_BASE", "21000"))
+WATCHDOG_PORT = int(os.environ.get("PROXYHUB_WATCHDOG_PORT", "10086"))
+WEB_PORT = int(os.environ.get("PROXYHUB_WEB_PORT", "8090"))
+DEMO = os.environ.get("PROXYHUB_DEMO", "0") == "1"
