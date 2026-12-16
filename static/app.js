@@ -285,7 +285,7 @@ async function renderPac() {
   if (data.mdns && data.mdns.active) {
     mdns.textContent = `Avahi/mDNS: объявлены ${data.mdns.host} и сервис ${data.mdns.service} (${data.mdns.type}, порт ${data.web_port})`;
   } else {
-    mdns.textContent = "Avahi/mDNS не активен: нет avahi-publish или avahi-daemon";
+    mdns.textContent = "Avahi/mDNS не активен: объявление ещё не запущено (проверьте avahi-daemon)";
   }
   $("#pac-link").href = data.lan_url;
 }

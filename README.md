@@ -63,7 +63,7 @@ cd ~/src/proxyhub
 
 - PAC: `/pac?mode=all` и `/pac?mode=telegram`
 - WPAD (для автообнаружения прокси и DHCP option 252): `/wpad.dat` (режим `all`, можно `?mode=telegram`)
-- Avahi/mDNS (Bonjour): панель сама публикует имя `proxyhub.local` и сервис `ProxyHub` (`_http._tcp`) с TXT-записями `path=/pac?mode=all`, `wpad=/wpad.dat`, `http=2081`, `socks=2080`. Нужен установленный и запущенный `avahi-daemon`; без него панель работает как обычно.
+- Avahi/mDNS (Bonjour): панель сама публикует имя `proxyhub.local` и сервис `ProxyHub` (`_http._tcp`) с TXT-записями `path=/pac?mode=all`, `wpad=/wpad.dat`, `http=2081`, `socks=2080`. Нужен установленный и запущенный `avahi-daemon`; без него панель работает как обычно. Публикация повторяется в фоне каждые 5 секунд, поэтому если после перезагрузки сеть/Avahi поднялись позже панели, объявление всё равно появится.
 - Чтобы PAC/WPAD были доступны другим устройствам, панель должна слушать LAN-интерфейс:
   ```bash
   uv run uvicorn app.main:app --host 0.0.0.0 --port 8090
