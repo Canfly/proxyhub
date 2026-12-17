@@ -28,6 +28,8 @@ class Collector:
         self.tasks: list[asyncio.Task] = []
         self.selected = ""
         self._last_traffic = {"up": 0, "down": 0}
+        self.traffic_point = None
+        self.route_started_at = 0.0
         self._prev_stats: tuple[int, int, float] | None = None
         self._log_offset = 0
         self._probe_pid: int | None = None
@@ -44,6 +46,7 @@ class Collector:
             asyncio.create_task(self._connections_loop()),
             asyncio.create_task(self._catalog_loop()),
             asyncio.create_task(self._reserve_loop()),
+            asyncio.create_task(self._active_health_loop()),
         ]
 
     async def stop(self) -> None:
@@ -64,6 +67,8 @@ class Collector:
         return probes
 
     def on_core_start(self, tags: list[str]) -> None:
+        self.route_started_at = time.time()
+        self._last_traffic = {"up": 0, "down": 0}
         self._prev_stats = None
         self._cancel_probes()
         self._probe_pid = self.core.pid
@@ -78,12 +83,13 @@ class Collector:
     async def _traffic_loop(self) -> None:
         while True:
             try:
-                if config.DEMO:
+                if config.DEMO and self.core.running:
                     self._last_traffic = {
                         "up": random.randint(2_000, 60_000),
                         "down": random.randint(20_000, 900_000),
                     }
-                    db.add_traffic(self._last_traffic["up"], self._last_traffic["down"])
+                    timestamp = db.add_traffic(self._last_traffic["up"], self._last_traffic["down"])
+                    self.traffic_point = {"ts": timestamp, **self._last_traffic}
                 elif self.core.running:
                     totals = await self._stats_totals()
                     now = time.time()
@@ -93,7 +99,8 @@ class Collector:
                             up = max(0, int((totals[0] - self._prev_stats[0]) / dt))
                             down = max(0, int((totals[1] - self._prev_stats[1]) / dt))
                             self._last_traffic = {"up": up, "down": down}
-                            db.add_traffic(up, down)
+                            timestamp = db.add_traffic(up, down)
+                            self.traffic_point = {"ts": timestamp, **self._last_traffic}
                         self._prev_stats = (totals[0], totals[1], now)
             except Exception as exc:
                 db.add_event("error", f"traffic: {exc}")
@@ -212,6 +219,26 @@ class Collector:
         self._cancel_probes()
         self._catalog_pending.clear()
         self._catalog_until = 0.0
+        self._last_traffic = {"up": 0, "down": 0}
+
+    async def _active_health_loop(self) -> None:
+        last_probe = 0.0
+        route_started_at = 0.0
+        while True:
+            try:
+                now = time.monotonic()
+                changed = self.route_started_at != route_started_at
+                separate_check = (config.DEMO or config.AUTO_SWITCH_INTERVAL > 30
+                                  or db.get_setting("auto_switch", "1") != "1")
+                if self.core.running and self.can_probe and self.selected and (
+                    changed or (separate_check and now - last_probe >= 12)
+                ):
+                    route_started_at = self.route_started_at
+                    last_probe = now
+                    await self.probe_node(self.selected)
+            except Exception as exc:
+                db.add_event("error", f"Проверка выбранного узла: {exc}")
+            await asyncio.sleep(1)
 
     def _probe_tags(self) -> list[str]:
         return db.list_node_tags() if config.DEMO else list(self._probe_ports)
@@ -232,7 +259,7 @@ class Collector:
     async def _record_probe(self, tag: str) -> int | None:
         try:
             if config.DEMO:
-                delay = 40 + hash(tag) % 120 if random.random() > 0.05 else None
+                delay = 40 + sum(tag.encode()) % 120
             else:
                 delay = await self._probe(self._probe_ports[tag])
             if not self.can_probe:

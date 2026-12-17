@@ -150,39 +150,53 @@ def list_subs() -> list[dict]:
 
 
 def delete_sub(sub_id: int) -> None:
-    execute("DELETE FROM nodes WHERE sub_id = ?", (sub_id,))
-    execute("DELETE FROM subs WHERE id = ?", (sub_id,))
+    with _lock, _conn() as conn:
+        conn.execute("DELETE FROM nodes WHERE sub_id = ?", (sub_id,))
+        conn.execute("DELETE FROM subs WHERE id = ?", (sub_id,))
+
+
+def sub_exists(sub_id: int) -> bool:
+    return bool(query("SELECT 1 FROM subs WHERE id = ?", (sub_id,)))
 
 
 def replace_nodes(sub_id: int, nodes: list[dict]) -> int:
-    execute("DELETE FROM nodes WHERE sub_id = ?", (sub_id,))
-    # теги должны быть уникальны глобально: Xray-конфиг и метрики используют тег как ключ
-    taken = {
-        r["tag"]
-        for r in query("SELECT tag FROM nodes WHERE sub_id != ?", (sub_id,))
-    }
-    unique: dict[str, dict] = {}
-    for n in nodes:
-        tag = n["tag"]
-        base, i = tag, 2
-        while tag in unique or tag in taken:
-            tag = f"{base} #{i}"
-            i += 1
-        if tag != n["tag"]:
-            n = {**n, "tag": tag}
-        unique[tag] = n
-    nodes = list(unique.values())
     now = time.time()
-    executemany(
-        "INSERT INTO nodes(sub_id, tag, protocol, server, port, outbound, added_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [
-            (sub_id, n["tag"], n["protocol"], n["server"], n["port"], json.dumps(n["outbound"], ensure_ascii=False), now)
-            for n in nodes
-        ],
-    )
-    execute("UPDATE subs SET node_count = ?, updated_at = ? WHERE id = ?", (len(nodes), now, sub_id))
+    with _lock, _conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM nodes WHERE sub_id = ?", (sub_id,))
+        taken = {row["tag"] for row in conn.execute("SELECT tag FROM nodes")}
+        rows = []
+        for node in nodes:
+            base = tag = node["tag"]
+            suffix = 2
+            while tag in taken:
+                tag = f"{base} #{suffix}"
+                suffix += 1
+            taken.add(tag)
+            rows.append((sub_id, tag, node["protocol"], node["server"], node["port"],
+                         json.dumps(node["outbound"], ensure_ascii=False), now))
+        conn.executemany(
+            "INSERT INTO nodes(sub_id, tag, protocol, server, port, outbound, added_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+        conn.execute("UPDATE subs SET node_count = ?, updated_at = ? WHERE id = ?", (len(rows), now, sub_id))
     secure_path(config.DB_PATH)
     return len(nodes)
+
+
+def node_summaries() -> list[dict]:
+    return query(
+        """SELECT nodes.id, nodes.tag, nodes.protocol, nodes.server, nodes.port,
+            nodes.sub_id, sample.ts AS measured_at, sample.ok, sample.delay_ms
+        FROM nodes LEFT JOIN latency AS sample ON sample.id = (
+            SELECT latest.id FROM latency AS latest WHERE latest.tag = nodes.tag
+            ORDER BY latest.ts DESC, latest.id DESC LIMIT 1
+        ) ORDER BY nodes.id"""
+    )
+
+
+def catalog_counts() -> dict:
+    return query("SELECT (SELECT COUNT(*) FROM nodes) AS nodes, (SELECT COUNT(*) FROM subs) AS subs")[0]
 
 
 def list_nodes() -> list[dict]:
@@ -198,12 +212,23 @@ def list_node_tags() -> list[str]:
 
 # --- metrics ---------------------------------------------------------------
 
-def add_traffic(up: int, down: int) -> None:
-    execute("INSERT OR REPLACE INTO traffic(ts, up, down) VALUES (?, ?, ?)", (time.time(), up, down))
+def add_traffic(up: int, down: int) -> float:
+    timestamp = time.time()
+    execute("INSERT OR REPLACE INTO traffic(ts, up, down) VALUES (?, ?, ?)", (timestamp, up, down))
+    return timestamp
 
 
 def traffic_series(seconds: int = 1800) -> list[dict]:
     return query("SELECT ts, up, down FROM traffic WHERE ts >= ? ORDER BY ts", (time.time() - seconds,))
+
+
+def bounded_traffic_series(seconds: int) -> list[dict]:
+    cutoff = time.time() - seconds
+    return query(
+        """SELECT MAX(ts) AS ts, CAST(AVG(up) AS INTEGER) AS up, CAST(AVG(down) AS INTEGER) AS down
+        FROM traffic WHERE ts >= ? GROUP BY CAST((ts - ?) / ? AS INTEGER) ORDER BY ts""",
+        (cutoff, cutoff, max(2, seconds / 600)),
+    )
 
 
 def add_latency(tag: str, delay_ms: int | None, ok: bool) -> None:

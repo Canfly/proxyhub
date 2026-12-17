@@ -234,9 +234,12 @@ def _explain_error(rc: int, err: str) -> str:
 
 
 _status_cache: dict[str, object] = {"ts": 0.0, "value": None}
+_demo_running = False
 
 
 async def status(force: bool = False) -> dict:
+    if config.DEMO:
+        return {"installed": True, "available": True, "running": _demo_running}
     now = time.monotonic()
     if not force and _status_cache["value"] is not None and now - float(_status_cache["ts"]) < 2.0:
         return dict(_status_cache["value"])  # type: ignore[arg-type]
@@ -253,6 +256,11 @@ async def status(force: bool = False) -> dict:
 
 
 async def start() -> dict:
+    global _demo_running
+    if config.DEMO:
+        _demo_running = True
+        db.set_setting("tun_wanted", "1")
+        return await status()
     if not is_installed():
         raise RuntimeError(
             "TUN-режим не настроен: выполните один раз `sudo bash scripts/setup-tun.sh`"
@@ -268,8 +276,12 @@ async def start() -> dict:
 
 
 async def stop(quiet: bool = False) -> dict:
+    global _demo_running
     if not quiet:
         db.set_setting("tun_wanted", "0")
+    if config.DEMO:
+        _demo_running = False
+        return await status()
     if not is_installed():
         return await status(force=True)
     if not await _is_active():

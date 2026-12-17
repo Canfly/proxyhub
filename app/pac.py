@@ -85,6 +85,8 @@ def _iface_ipv4(iface: str) -> str | None:
 
 
 def lan_ip() -> str:
+    if config.DEMO:
+        return "192.0.2.1"
     return _lan_ip() or config.LISTEN_HOST
 
 

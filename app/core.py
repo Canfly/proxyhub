@@ -158,6 +158,7 @@ class Core:
         self.waiter: asyncio.Task | None = None
         self._log_offset = 0
         self._stopping = False
+        self._demo_running = False
 
     @property
     def pid(self) -> int | None:
@@ -167,6 +168,8 @@ class Core:
 
     @property
     def running(self) -> bool:
+        if config.DEMO:
+            return self._demo_running
         if self.proc is not None:
             if self.proc.returncode is None:
                 return True
@@ -183,6 +186,8 @@ class Core:
 
     async def adopt(self) -> bool:
         """Подхватить Xray, оставшийся работать от предыдущего запуска панели."""
+        if config.DEMO:
+            return False
         try:
             pid = int(config.CORE_PID.read_text().strip())
         except (OSError, ValueError):
@@ -253,6 +258,9 @@ class Core:
         self.proc = None
 
     async def start(self, cfg: dict) -> dict:
+        if config.DEMO:
+            self._demo_running = True
+            return {"ok": True, "demo": True}
         await self.stop()
         self._stopping = False
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -316,6 +324,9 @@ class Core:
         return {"ok": True, "pid": proc.pid}
 
     async def stop(self) -> None:
+        if config.DEMO:
+            self._demo_running = False
+            return
         self._stopping = True
         was_running = self.running
         if self.waiter:

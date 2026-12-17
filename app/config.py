@@ -1,8 +1,11 @@
 import os
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
+DEMO = os.environ.get("PROXYHUB_DEMO", "0") == "1"
+_demo_dir = TemporaryDirectory(prefix="proxyhub-demo-") if DEMO else None
+DATA_DIR = Path(_demo_dir.name) if _demo_dir else ROOT / "data"
 STATIC_DIR = ROOT / "static"
 BIN_DIR = ROOT / "bin"
 
@@ -39,4 +42,3 @@ API_PORT = int(os.environ.get("PROXYHUB_API_PORT", "10085"))
 PROBE_BASE = int(os.environ.get("PROXYHUB_PROBE_BASE", "21000"))
 WATCHDOG_PORT = int(os.environ.get("PROXYHUB_WATCHDOG_PORT", "10086"))
 WEB_PORT = int(os.environ.get("PROXYHUB_WEB_PORT", "8090"))
-DEMO = os.environ.get("PROXYHUB_DEMO", "0") == "1"
