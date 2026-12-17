@@ -25,6 +25,8 @@ AUTO_SWITCH_FAILS = int(os.environ.get("PROXYHUB_AUTO_SWITCH_FAILS", "2"))
 PASSWORD = os.environ.get("PROXYHUB_PASSWORD", "")
 SINGBOX_BIN = os.environ.get("PROXYHUB_SINGBOX", str(BIN_DIR / "sing-box"))
 TUN_CONFIG = DATA_DIR / "tun.json"
+TUN_LOG = DATA_DIR / "tun.log"
+TUN_LOG_MAX_MB = int(os.environ.get("PROXYHUB_TUN_LOG_MAX_MB", "5"))
 TUN_SERVICE = os.environ.get("PROXYHUB_TUN_SERVICE", "proxyhub-tun")
 TUN_UNIT_PATH = "/etc/systemd/system/proxyhub-tun.service"
 

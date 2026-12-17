@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Запуск ProxyHub как отдельного окна (desktop-приложение на базе Chromium).
-# Не останавливает панель/ядро/TUN при закрытии окна.
+# При закрытии окна останавливает панель, ядро Xray и TUN.
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -57,4 +57,16 @@ if [ "${PROXYHUB_DESKTOP_DRY_RUN:-0}" = "1" ]; then
   exit 0
 fi
 
-exec "$CHROME" "${ARGS[@]}"
+CLEANED=0
+cleanup() {
+  if [ "$CLEANED" = "0" ]; then
+    CLEANED=1
+    "$PROJECT_DIR/scripts/stop.sh" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+"$CHROME" "${ARGS[@]}"

@@ -46,7 +46,7 @@ if [ ! -f "$TUN_CONFIG" ]; then
   fi
   mkdir -p "$PROJECT_DIR/data"
   chown "$RUN_USER":"$RUN_USER" "$PROJECT_DIR/data" 2>/dev/null || true
-  sudo -u "$RUN_USER" env -C "$PROJECT_DIR" "$PYTHON_BIN" -c "from app.tun import write_config; write_config('all')"
+  sudo -u "$RUN_USER" env -C "$PROJECT_DIR" "$PYTHON_BIN" -c "from app.tun import write_config; write_config()"
 fi
 
 cat > "$UNIT_PATH" <<EOF
@@ -58,7 +58,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=$PROJECT_DIR
-ExecStart=$SINGBOX_BIN run -c $TUN_CONFIG
+ExecStart=$SINGBOX_BIN --disable-color run -c $TUN_CONFIG
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=65535

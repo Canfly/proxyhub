@@ -1,54 +1,35 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import time
 from pathlib import Path
 
-from . import config, db, pac
+from . import config, db
 
-TELEGRAM_DOMAINS = pac.VPN_DOMAINS
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_LEVEL_RE = re.compile(r"\b(fatal|panic|error|warn(?:ing)?|info|debug|trace)\b", re.I)
+# Пробные замеры задержки дёргают все узлы подписки, включая мёртвые;
+# их таймауты через direct дублируют ошибки Xray и засоряют журнал.
+_NOISY_LOG = (
+    "using outbound/direct[direct]: dial tcp",
+)
 
-TELEGRAM_CIDRS = [
-    "91.105.192.0/23",
-    "91.108.4.0/22",
-    "91.108.8.0/22",
-    "91.108.12.0/22",
-    "91.108.16.0/22",
-    "91.108.20.0/22",
-    "91.108.56.0/22",
-    "149.154.160.0/20",
-    "185.76.151.0/24",
-    "2001:67c:4e8::/48",
-    "2001:b28:f23c::/48",
-    "2001:b28:f23d::/48",
-    "2001:b28:f23f::/48",
-]
-
-MODES = ("all", "telegram")
+_log_task: asyncio.Task | None = None
+_log_offset = 0
+_log_inode: tuple[int, int] | None = None
 
 
-def build_config(mode: str = "all") -> dict:
-    if mode not in MODES:
-        raise ValueError(f"неизвестный режим TUN: {mode}")
+def build_config() -> dict:
     xray_path = str(Path(config.CORE_BIN).resolve())
 
-    if mode == "all":
-        dns_rules = [{"domain_suffix": ["lan", "local", "home.arpa"], "server": "local"}]
-        dns_final = "remote"
-        route_rules = []
-        route_final = "proxy"
-    else:
-        dns_rules = [{"domain_suffix": TELEGRAM_DOMAINS, "server": "remote"}]
-        dns_final = "local"
-        route_rules = [
-            {"domain_suffix": TELEGRAM_DOMAINS, "outbound": "proxy"},
-            {"ip_cidr": TELEGRAM_CIDRS, "outbound": "proxy"},
-        ]
-        route_final = "direct"
-
     return {
-        "log": {"level": "warn", "timestamp": True},
+        "log": {
+            "level": "warn",
+            "timestamp": True,
+            "output": str(config.TUN_LOG),
+        },
         "dns": {
             "servers": [
                 {"type": "local", "tag": "local"},
@@ -59,8 +40,8 @@ def build_config(mode: str = "all") -> dict:
                     "detour": "proxy",
                 },
             ],
-            "rules": dns_rules,
-            "final": dns_final,
+            "rules": [{"domain_suffix": ["lan", "local", "home.arpa"], "server": "local"}],
+            "final": "remote",
             "strategy": "ipv4_only",
         },
         "inbounds": [
@@ -89,25 +70,119 @@ def build_config(mode: str = "all") -> dict:
             "auto_detect_interface": True,
             "find_process": True,
             "default_domain_resolver": "local",
-            "final": route_final,
+            "final": "proxy",
             "rules": [
                 {"action": "sniff"},
                 {"protocol": "dns", "action": "hijack-dns"},
                 {"ip_is_private": True, "outbound": "direct"},
                 # сам Xray не должен попадать в TUN, иначе петля до сервера подписки
                 {"process_path": [xray_path], "outbound": "direct"},
-                *route_rules,
             ],
         },
     }
 
 
-def write_config(mode: str = "all") -> dict:
-    cfg = build_config(mode)
+def write_config() -> dict:
+    cfg = build_config()
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     config.TUN_CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
     db.secure_path(config.TUN_CONFIG)
+    try:
+        if config.TUN_LOG.exists() and config.TUN_LOG.stat().st_size > config.TUN_LOG_MAX_MB * 1024 * 1024:
+            config.TUN_LOG.write_bytes(b"")
+    except OSError:
+        pass
+    try:
+        config.TUN_LOG.touch(exist_ok=True)
+    except OSError:
+        pass
+    db.secure_path(config.TUN_LOG)
     return cfg
+
+
+def _level(line: str) -> str:
+    m = _LEVEL_RE.search(line)
+    if m:
+        word = m.group(1).lower()
+        if word in ("fatal", "panic", "error"):
+            return "error"
+        if word.startswith("warn"):
+            return "warn"
+        if word in ("debug", "trace"):
+            return "debug"
+        return "info"
+    low = line.lower()
+    if "fatal" in low:
+        return "error"
+    if "warn" in low:
+        return "warn"
+    if "debug" in low:
+        return "debug"
+    return "info"
+
+
+def parse_log_lines(text: str) -> list[tuple[str, str]]:
+    items = []
+    for line in text.splitlines():
+        line = _ANSI_RE.sub("", line).strip()
+        if not line or any(s in line for s in _NOISY_LOG):
+            continue
+        items.append((_level(line), line))
+    return items
+
+
+def start_log_tailer(at_end: bool = True) -> None:
+    global _log_task, _log_offset, _log_inode
+    if _log_task and not _log_task.done():
+        return
+    try:
+        st = config.TUN_LOG.stat()
+        _log_inode = (st.st_dev, st.st_ino)
+        _log_offset = max(0, st.st_size - 64 * 1024) if at_end else 0
+    except FileNotFoundError:
+        _log_inode = None
+        _log_offset = 0
+    _log_task = asyncio.create_task(_tail_log())
+
+
+async def stop_log_tailer() -> None:
+    global _log_task
+    if _log_task:
+        _log_task.cancel()
+        try:
+            await _log_task
+        except (asyncio.CancelledError, Exception):
+            pass
+        _log_task = None
+
+
+async def _tail_log() -> None:
+    global _log_offset, _log_inode
+    try:
+        while True:
+            await asyncio.sleep(0.5)
+            try:
+                st = config.TUN_LOG.stat()
+            except FileNotFoundError:
+                continue
+            inode = (st.st_dev, st.st_ino)
+            if inode != _log_inode or st.st_size < _log_offset:
+                _log_inode = inode
+                _log_offset = 0
+            if st.st_size == _log_offset:
+                continue
+            try:
+                with config.TUN_LOG.open("rb") as f:
+                    f.seek(_log_offset)
+                    chunk = f.read()
+                    _log_offset = f.tell()
+            except OSError:
+                continue
+            batch = parse_log_lines(chunk.decode("utf-8", "replace"))
+            if batch:
+                db.add_events(batch)
+    except asyncio.CancelledError:
+        raise
 
 
 def _systemctl() -> str:
@@ -171,28 +246,23 @@ async def status(force: bool = False) -> dict:
         "installed": installed,
         "available": os.path.exists(config.SINGBOX_BIN),
         "running": running,
-        "mode": db.get_setting("tun_mode", "all"),
-        "modes": list(MODES),
     }
     _status_cache["ts"] = now
     _status_cache["value"] = value
     return dict(value)
 
 
-async def start(mode: str = "all") -> dict:
-    if mode not in MODES:
-        raise ValueError(f"неизвестный режим TUN: {mode}")
+async def start() -> dict:
     if not is_installed():
         raise RuntimeError(
             "TUN-режим не настроен: выполните один раз `sudo bash scripts/setup-tun.sh`"
         )
-    write_config(mode)
+    write_config()
     rc, out, err = await _command("restart")
     if rc != 0:
         raise RuntimeError(_explain_error(rc, err))
-    db.set_setting("tun_mode", mode)
     db.set_setting("tun_wanted", "1")
-    db.add_event("info", f"TUN включён (режим: {mode})")
+    db.add_event("info", "TUN включён")
     _status_cache["ts"] = 0.0
     return await status(force=True)
 

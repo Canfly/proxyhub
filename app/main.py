@@ -12,7 +12,7 @@ from . import config, db, pac, tun
 from .collector import Collector, _DEMO_TAGS
 from .core import Core, build_config
 from .discovery import Discovery
-from .subscriptions import fetch_subscription
+from .subscriptions import fetch_subscription, is_remote_url
 
 
 class SubIn(BaseModel):
@@ -22,10 +22,6 @@ class SubIn(BaseModel):
 
 class SelectIn(BaseModel):
     tag: str
-
-
-class TunIn(BaseModel):
-    mode: str = "all"
 
 
 class SettingsIn(BaseModel):
@@ -47,8 +43,19 @@ def _auto_switch_enabled() -> bool:
 
 
 def _mask_url(url: str) -> str:
-    if "://" not in url:
-        return url
+    if not is_remote_url(url):
+        # локальный конфиг: показываем только схему и хост первой ссылки, если она есть
+        first = (url or "").strip().splitlines()[0] if (url or "").strip() else ""
+        if "://" not in first:
+            return "локальный конфиг"
+        try:
+            p = urlsplit(first)
+        except ValueError:
+            return "локальный конфиг"
+        host = p.hostname or ""
+        if p.port:
+            host = f"{host}:{p.port}"
+        return f"{p.scheme}://{host}/…"
     try:
         p = urlsplit(url)
     except ValueError:
@@ -152,7 +159,7 @@ async def _watchdog_loop() -> None:
                 if not st.get("running"):
                     async with _tun_lock:
                         try:
-                            await tun.start(db.get_setting("tun_mode", "all"))
+                            await tun.start()
                             db.add_event("info", "watchdog: TUN восстановлен")
                         except RuntimeError as exc:
                             db.add_event("error", f"watchdog: TUN не восстановлен: {exc}")
@@ -279,6 +286,7 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             db.add_event("error", f"автозапуск ядра: {exc}")
 
+    tun.start_log_tailer(at_end=True)
     if (
         not config.DEMO
         and db.get_setting("tun_wanted", "0") == "1"
@@ -289,7 +297,7 @@ async def lifespan(app: FastAPI):
             st = await tun.status(force=True)
             if not st.get("running"):
                 async with _tun_lock:
-                    await tun.start(db.get_setting("tun_mode", "all"))
+                    await tun.start()
         except Exception as exc:
             db.add_event("error", f"автозапуск TUN: {exc}")
 
@@ -306,12 +314,22 @@ async def lifespan(app: FastAPI):
         await asyncio.gather(watchdog, auto_switch, pruner, return_exceptions=True)
         await discovery.stop()
         await collector.stop()
+        await tun.stop_log_tailer()
         # ВАЖНО: Xray и TUN при остановке панели не останавливаем —
         # прокси и VPN должны продолжать работать. Остановка — только кнопкой.
 
 
 app = FastAPI(title="ProxyHub", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=config.STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def cache_middleware(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.middleware("http")
@@ -350,6 +368,61 @@ async def state():
         "auto_switch": _auto_switch_enabled(),
         "auth_required": bool(config.PASSWORD),
         "uptime": int(time.time() - STARTED),
+    }
+
+
+@app.get("/api/services")
+async def services():
+    nodes = db.list_nodes()
+    tags = [n["tag"] for n in nodes]
+    selected_tag = collector.selected if collector.selected in tags else db.get_setting("selected_tag", "")
+    selected = next((n for n in nodes if n["tag"] == selected_tag), None)
+    lat = db.latency_latest().get(selected_tag, {}) if selected_tag else {}
+    tun_state = await tun.status()
+    return {
+        "demo": config.DEMO,
+        "panel": {
+            "web_port": config.WEB_PORT,
+            "uptime": int(time.time() - STARTED),
+            "auth": bool(config.PASSWORD),
+            "auto_switch": _auto_switch_enabled(),
+            "data_dir": str(config.DATA_DIR),
+            "db": str(config.DB_PATH),
+        },
+        "core": {
+            "running": core.running,
+            "pid": core.pid,
+            "binary": config.CORE_BIN,
+            "config": str(config.CORE_CONFIG),
+            "log": str(config.CORE_LOG),
+            "socks_port": config.SOCKS_PORT,
+            "http_port": config.HTTP_PORT,
+            "api_port": config.API_PORT,
+            "probe_base": config.PROBE_BASE,
+            "probe_count": len(nodes),
+            "wanted": db.get_setting("core_wanted", "0") == "1",
+        },
+        "tun": {
+            **tun_state,
+            "config": str(config.TUN_CONFIG),
+            "log": str(config.TUN_LOG),
+            "iface": "proxyhub0",
+            "service": config.TUN_SERVICE,
+            "wanted": db.get_setting("tun_wanted", "0") == "1",
+            "log_max_mb": config.TUN_LOG_MAX_MB,
+        },
+        "discovery": {**discovery.status(), "web_port": config.WEB_PORT},
+        "selected": {
+            "tag": selected_tag,
+            "protocol": selected["protocol"] if selected else "",
+            "server": selected["server"] if selected else "",
+            "port": selected["port"] if selected else None,
+            "delay_ms": lat.get("delay_ms"),
+            "ok": bool(lat.get("ok", 0)),
+        },
+        "nodes": len(nodes),
+        "subs": len(db.list_subs()),
+        "lan_ip": pac.lan_ip(),
     }
 
 
@@ -427,12 +500,18 @@ async def add_sub(body: SubIn):
     url = body.url.strip()
     if not url:
         raise HTTPException(400, "пустой URL")
-    name = body.name.strip() or url.split("//")[-1].split("/")[0]
+    name = body.name.strip()
     try:
         nodes = await asyncio.to_thread(fetch_subscription, url)
     except Exception as exc:
-        db.add_event("error", f"подписка {name}: {exc}")
+        db.add_event("error", f"подписка {name or url[:60]}: {exc}")
         raise HTTPException(400, f"не удалось загрузить подписку: {exc}") from exc
+    if not name:
+        if is_remote_url(url):
+            name = url.split("//")[-1].split("/")[0]
+        else:
+            name = (nodes[0].get("tag") or "").strip() if nodes else ""
+            name = name[:80] or "локальный конфиг"
     async with _subs_lock:
         sub_id = db.upsert_sub(url, name)
         db.replace_nodes(sub_id, nodes)
@@ -527,16 +606,14 @@ async def tun_state():
 
 
 @app.post("/api/tun/start")
-async def tun_start(body: TunIn):
+async def tun_start():
     if config.DEMO:
         raise HTTPException(400, "в демо-режиме TUN недоступен")
     if not core.running:
         raise HTTPException(400, "сначала запустите ядро")
     async with _tun_lock:
         try:
-            return await tun.start(body.mode)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            return await tun.start()
         except RuntimeError as exc:
             db.add_event("error", f"TUN: {exc}")
             raise HTTPException(500, str(exc)) from exc

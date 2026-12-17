@@ -98,6 +98,7 @@ def init() -> None:
         config.CORE_PID,
         config.ACCESS_LOG,
         config.TUN_CONFIG,
+        config.TUN_LOG,
     ):
         secure_path(p)
 

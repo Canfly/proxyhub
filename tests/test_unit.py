@@ -51,6 +51,24 @@ class SubscriptionTests(unittest.TestCase):
         self.assertEqual(len(nodes), 1)
         self.assertEqual(nodes[0]["protocol"], "trojan")
 
+    def test_fetch_subscription_accepts_direct_uri(self):
+        uri = (
+            "vless://11111111-1111-1111-1111-111111111111@48.102.219.181:443"
+            "?security=tls&sni=de132.tcpnet.fun&fp=firefox&type=ws"
+            "&path=%2Fshop%2Fcheckout%2Fmerge#Germany"
+        )
+        nodes = subscriptions.fetch_subscription(uri)
+        self.assertEqual(len(nodes), 1)
+        node = nodes[0]
+        self.assertEqual(node["tag"], "Germany")
+        self.assertEqual(node["server"], "48.102.219.181")
+        self.assertEqual(node["port"], 443)
+        ss = node["outbound"]["streamSettings"]
+        self.assertEqual(ss["network"], "ws")
+        self.assertEqual(ss["wsSettings"]["path"], "/shop/checkout/merge")
+        self.assertEqual(ss["tlsSettings"]["serverName"], "de132.tcpnet.fun")
+        self.assertEqual(ss["tlsSettings"]["fingerprint"], "firefox")
+
 
 class PacTests(unittest.TestCase):
     def test_all_mode_and_host_validation(self):
@@ -90,13 +108,29 @@ class CoreConfigTests(unittest.TestCase):
 
 
 class TunConfigTests(unittest.TestCase):
-    def test_modes(self):
-        all_cfg = tun.build_config("all")
-        self.assertEqual(all_cfg["route"]["final"], "proxy")
-        tg_cfg = tun.build_config("telegram")
-        self.assertEqual(tg_cfg["route"]["final"], "direct")
-        with self.assertRaises(ValueError):
-            tun.build_config("unknown")
+    def test_config_routes_to_proxy_and_logs_to_file(self):
+        cfg = tun.build_config()
+        self.assertEqual(cfg["route"]["final"], "proxy")
+        self.assertEqual(cfg["log"]["output"], str(config.TUN_LOG))
+        self.assertNotIn("telegram", json.dumps(cfg).lower())
+
+    def test_parse_log_lines_strips_ansi_and_level(self):
+        raw = "\x1b[31mERROR\x1b[0m [123 5.0s] connection: failed\nWARN dns: slow\nplain line"
+        items = tun.parse_log_lines(raw)
+        self.assertEqual(items[0], ("error", "ERROR [123 5.0s] connection: failed"))
+        self.assertEqual(items[1], ("warn", "WARN dns: slow"))
+        self.assertEqual(items[2], ("info", "plain line"))
+
+    def test_parse_log_lines_filters_noisy_direct_probe_errors(self):
+        raw = (
+            "ERROR [1 5.0s] connection: open connection to 81.94.148.80:443 "
+            "using outbound/direct[direct]: dial tcp 81.94.148.80:443: i/o timeout\n"
+            "ERROR dns: exchange failed for example.com. IN A: context deadline exceeded"
+        )
+        items = tun.parse_log_lines(raw)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0][0], "error")
+        self.assertIn("dns: exchange failed", items[0][1])
 
 
 if __name__ == "__main__":

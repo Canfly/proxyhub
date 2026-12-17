@@ -27,7 +27,15 @@ def get_hwid() -> str:
     return hwid
 
 
+def is_remote_url(value: str) -> bool:
+    low = (value or "").strip().lower()
+    return low.startswith("http://") or low.startswith("https://")
+
+
 def fetch_subscription(url: str, timeout: float = 25.0) -> list[dict]:
+    if not is_remote_url(url):
+        # одиночная ссылка vless://…, список строк, base64 или JSON-конфиг Xray
+        return parse_subscription(url)
     headers = {
         "User-Agent": HAPP_UA,
         "x-hwid": get_hwid(),
