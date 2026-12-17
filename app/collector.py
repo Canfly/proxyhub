@@ -5,13 +5,21 @@ import json
 import os
 import random
 import re
+import ssl
 import time
+
+import httpx
 
 from . import config, db
 
 ACCESS_RE = re.compile(
     r"^(?:(?P<ts>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+)?from\s+(?P<src>\S+)\s+accepted\s+(?P<net>[a-z]+):(?P<dest>\S+)\s+\[(?P<inbound>[^\]\s]+)\s+(?:->|>>)\s+(?P<outbound>[^\]\s]+)\]"
 )
+LATENCY_MAX_AGE = 600
+RESERVE_INTERVAL = 90
+RESERVE_COUNT = 3
+CATALOG_BATCH = 4
+CATALOG_INTERVAL = 12
 
 
 class Collector:
@@ -22,12 +30,20 @@ class Collector:
         self._last_traffic = {"up": 0, "down": 0}
         self._prev_stats: tuple[int, int, float] | None = None
         self._log_offset = 0
+        self._probe_pid: int | None = None
+        self._probe_ports: dict[str, int] = {}
+        self._probes: dict[str, asyncio.Task[int | None]] = {}
+        self._catalog_until = 0.0
+        self._catalog_next_batch = 0.0
+        self._catalog_pending: set[str] = set()
+        self._probe_tls = ssl.create_default_context()
 
     async def start(self) -> None:
         self.tasks = [
             asyncio.create_task(self._traffic_loop()),
             asyncio.create_task(self._connections_loop()),
-            asyncio.create_task(self._latency_loop()),
+            asyncio.create_task(self._catalog_loop()),
+            asyncio.create_task(self._reserve_loop()),
         ]
 
     async def stop(self) -> None:
@@ -36,16 +52,22 @@ class Collector:
             t.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        probes = self._cancel_probes()
+        if probes:
+            await asyncio.gather(*probes, return_exceptions=True)
 
-    def probe_port(self, tag: str) -> int | None:
-        try:
-            idx = db.list_node_tags().index(tag)
-        except ValueError:
-            return None
-        return config.PROBE_BASE + idx
+    def _cancel_probes(self) -> list[asyncio.Task]:
+        probes = list(self._probes.values())
+        self._probes.clear()
+        for probe in probes:
+            probe.cancel()
+        return probes
 
-    def on_core_start(self) -> None:
+    def on_core_start(self, tags: list[str]) -> None:
         self._prev_stats = None
+        self._cancel_probes()
+        self._probe_pid = self.core.pid
+        self._probe_ports = {tag: config.PROBE_BASE + index for index, tag in enumerate(tags)}
         try:
             self._log_offset = config.ACCESS_LOG.stat().st_size
         except FileNotFoundError:
@@ -171,54 +193,130 @@ class Collector:
         if rows:
             db.insert_conns(rows)
 
-    # --- задержка до каждого узла через отдельный пробный SOCKS-вход ---
+    @property
+    def can_probe(self) -> bool:
+        return config.DEMO or (self.core.running and self.core.pid == self._probe_pid)
 
-    async def _latency_loop(self) -> None:
-        sem = asyncio.Semaphore(20)
+    @property
+    def catalog_pending(self) -> int:
+        return len(self._catalog_pending)
+
+    def request_catalog(self, full: bool) -> None:
+        if full:
+            if not self._catalog_pending:
+                self._catalog_pending.update(self._probe_tags())
+        else:
+            self._catalog_until = time.monotonic() + 25
+
+    def on_core_stop(self) -> None:
+        self._cancel_probes()
+        self._catalog_pending.clear()
+        self._catalog_until = 0.0
+
+    def _probe_tags(self) -> list[str]:
+        return db.list_node_tags() if config.DEMO else list(self._probe_ports)
+
+    async def probe_node(self, tag: str) -> int | None:
+        if not self.can_probe or (not config.DEMO and tag not in self._probe_ports):
+            return None
+        task = self._probes.get(tag)
+        if task is None:
+            task = self._probes[tag] = asyncio.create_task(self._record_probe(tag))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            return None
+
+    async def _record_probe(self, tag: str) -> int | None:
+        try:
+            if config.DEMO:
+                delay = 40 + hash(tag) % 120 if random.random() > 0.05 else None
+            else:
+                delay = await self._probe(self._probe_ports[tag])
+            if not self.can_probe:
+                return None
+            db.add_latency(tag, delay, delay is not None)
+            return delay
+        finally:
+            if self._probes.get(tag) is asyncio.current_task():
+                self._probes.pop(tag)
+
+    async def probe_reserves(self, active: str) -> list[tuple[int, str]]:
+        if not self.can_probe:
+            return []
+        latest = db.latency_latest()
+        now = time.time()
+        eligible = []
+        for tag in self._probe_tags():
+            if tag == active:
+                continue
+            row = latest.get(tag, {})
+            timestamp = row.get("ts", 0)
+            delay = row.get("delay_ms")
+            if delay is not None and row.get("ok") and now - timestamp <= LATENCY_MAX_AGE:
+                eligible.append((0, delay, tag))
+            elif now - timestamp >= RESERVE_INTERVAL:
+                eligible.append((1, timestamp, tag))
+        tags = [tag for _, _, tag in sorted(eligible)[:RESERVE_COUNT]]
+        delays = await asyncio.gather(*(self.probe_node(tag) for tag in tags))
+        return sorted((delay, tag) for delay, tag in zip(delays, tags) if delay is not None)
+
+    async def _reserve_loop(self) -> None:
+        await asyncio.sleep(2)
         while True:
+            interval = 5
             try:
-                if config.DEMO:
-                    for node in db.list_nodes():
-                        base = 40 + (hash(node["tag"]) % 120)
-                        ok = random.random() > 0.05
-                        db.add_latency(node["tag"], base + random.randint(-15, 25) if ok else None, ok)
-                elif self.core.running:
-                    nodes = db.list_nodes()
+                if not config.DEMO and self.can_probe and self.selected and db.get_setting("auto_switch", "1") == "1":
+                    await self.probe_reserves(self.selected)
+                    interval = RESERVE_INTERVAL
+            except Exception as exc:
+                db.add_event("error", f"reserve: {exc}")
+            await asyncio.sleep(interval)
 
-                    async def probe_one(i: int, tag: str) -> None:
-                        async with sem:
-                            delay = await self._probe(config.PROBE_BASE + i)
-                        db.add_latency(tag, delay, delay is not None)
-
-                    # параллельно, иначе 100+ узлов проверяются минутами
-                    await asyncio.gather(
-                        *(probe_one(i, n["tag"]) for i, n in enumerate(nodes)),
-                        return_exceptions=True,
-                    )
+    async def _catalog_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                await self._catalog_batch()
             except Exception as exc:
                 db.add_event("error", f"latency: {exc}")
-            await asyncio.sleep(30)
+
+    async def _catalog_batch(self) -> None:
+        if not self.can_probe:
+            return
+        manual = bool(self._catalog_pending)
+        now = time.monotonic()
+        if manual:
+            available = self._probe_tags()
+            self._catalog_pending.intersection_update(available)
+            tags = [tag for tag in available if tag in self._catalog_pending][:CATALOG_BATCH]
+        elif self._catalog_next_batch <= now < self._catalog_until:
+            latest = db.latency_latest()
+            cutoff = time.time() - LATENCY_MAX_AGE
+            timestamps = [(latest.get(tag, {}).get("ts", 0), tag) for tag in self._probe_tags()]
+            tags = [tag for timestamp, tag in sorted(timestamps) if timestamp <= cutoff][:CATALOG_BATCH]
+            self._catalog_next_batch = now + CATALOG_INTERVAL
+        else:
+            return
+        pid = self._probe_pid
+        await asyncio.gather(*(self.probe_node(tag) for tag in tags))
+        if manual and self.can_probe and self._probe_pid == pid:
+            self._catalog_pending.difference_update(tags)
 
     async def _probe(self, port: int) -> int | None:
-        cmd = [
-            "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code} %{time_total}",
-            "--max-time", "5", "-x", f"socks5h://{config.LISTEN_HOST}:{port}",
-            "https://www.gstatic.com/generate_204",
-        ]
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            )
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout=7)
-        except Exception:
+            async with httpx.AsyncClient(
+                proxy=f"socks5h://{config.LISTEN_HOST}:{port}", trust_env=False, verify=self._probe_tls,
+            ) as client:
+                started = time.monotonic()
+                async with asyncio.timeout(5), client.stream("GET", "https://www.gstatic.com/generate_204") as response:
+                    if response.status_code == 204:
+                        return int((time.monotonic() - started) * 1000)
+        except (httpx.RequestError, TimeoutError):
             return None
-        parts = out.decode("utf-8", "replace").split()
-        if len(parts) != 2 or parts[0] != "204":
-            return None
-        try:
-            return int(float(parts[1]) * 1000)
-        except ValueError:
-            return None
+        return None
 
 
 _DEMO_TAGS = ["🇳🇱 Amsterdam", "🇩🇪 Frankfurt", "🇫🇮 Helsinki", "🇹🇷 Istanbul"]

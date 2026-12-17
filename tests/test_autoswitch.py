@@ -1,66 +1,47 @@
 import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import app.main as main
 from app import config
 
 
-class FakeCollector:
-    selected = "bad"
-
-    def probe_port(self, tag):
-        return 22000
-
-    async def _probe(self, port):
-        return None
-
-
 class FakeCore:
-    running = True
+    pid = 123
 
 
 class AutoSwitchTests(unittest.IsolatedAsyncioTestCase):
-    async def test_switches_after_failures(self):
-        calls = []
+    async def test_switches_only_after_two_failures_and_a_live_reserve(self):
+        checked = asyncio.Event()
 
-        async def fake_start(tag=None, mark_wanted=True):
-            calls.append(tag)
-            self.assertIsNotNone(calls)
+        async def probes(tag):
+            self.assertEqual(tag, "bad")
+            self.assertEqual(collector.probe_node.await_count, 2)
+            return [(120, "good"), (300, "slower")]
 
-        old_collector = main.collector
-        old_core = main.core
-        old_interval = config.AUTO_SWITCH_INTERVAL
-        old_fails = config.AUTO_SWITCH_FAILS
-        try:
-            main.collector = FakeCollector()
-            main.core = FakeCore()
-            config.AUTO_SWITCH_INTERVAL = 0.02
-            config.AUTO_SWITCH_FAILS = 2
-            with patch.object(main, "_start_core_impl", side_effect=fake_start), \
-                 patch.object(main.db, "list_node_tags", return_value=["bad", "good", "slower"]), \
-                 patch.object(main.db, "latency_latest", return_value={
-                     "bad": {"ok": 0, "delay_ms": None},
-                     "good": {"ok": 1, "delay_ms": 120},
-                     "slower": {"ok": 1, "delay_ms": 300},
-                 }), \
-                 patch.object(main.db, "get_setting", return_value="1"), \
-                 patch.object(main.db, "set_setting"), \
-                 patch.object(main.db, "add_event"):
-                task = asyncio.create_task(main._auto_switch_loop())
-                await asyncio.sleep(0.18)
+        async def start(tag):
+            checked.set()
+
+        with patch.object(main, "collector") as collector, \
+             patch.object(main, "core", FakeCore()), \
+             patch.object(config, "DEMO", False), \
+             patch.object(config, "AUTO_SWITCH_INTERVAL", 0.01), \
+             patch.object(config, "AUTO_SWITCH_FAILS", 2), \
+             patch.object(main, "_start_core_impl", side_effect=start) as switch, \
+             patch.object(main.db, "list_node_tags", return_value=["bad", "good", "slower"]), \
+             patch.object(main.db, "get_setting", return_value="1"), \
+             patch.object(main.db, "add_event"):
+            collector.selected = "bad"
+            collector.can_probe = True
+            collector.probe_node = AsyncMock(return_value=None)
+            collector.probe_reserves = AsyncMock(side_effect=probes)
+            task = asyncio.create_task(main._auto_switch_loop())
+            try:
+                await asyncio.wait_for(checked.wait(), 1)
+                switch.assert_awaited_once_with("good")
+            finally:
                 task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-        finally:
-            main.collector = old_collector
-            main.core = old_core
-            config.AUTO_SWITCH_INTERVAL = old_interval
-            config.AUTO_SWITCH_FAILS = old_fails
-        self.assertIn("good", calls)
-        self.assertNotIn("bad", calls)
+                await asyncio.gather(task, return_exceptions=True)
 
 
 if __name__ == "__main__":

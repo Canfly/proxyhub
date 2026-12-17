@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import config, db, pac, tun
-from .collector import Collector, _DEMO_TAGS
+from .collector import Collector, LATENCY_MAX_AGE, _DEMO_TAGS
 from .core import Core, build_config
 from .discovery import Discovery
 from .subscriptions import fetch_subscription, is_remote_url
@@ -90,7 +90,7 @@ async def _start_core_impl(tag: str | None = None, mark_wanted: bool = True) -> 
     db.set_setting("selected_tag", selected)
     if mark_wanted:
         db.set_setting("core_wanted", "1")
-    collector.on_core_start()
+    collector.on_core_start(tags)
     return result
 
 
@@ -173,10 +173,15 @@ async def _auto_switch_loop() -> None:
     """Проверяет выбранный узел и при устойчивых сбоях переключает на лучший живой."""
     failures = 0
     last_tag = ""
+    last_pid = None
+    retry_reserves_at = 0.0
     while True:
-        await asyncio.sleep(config.AUTO_SWITCH_INTERVAL)
+        interval = config.AUTO_SWITCH_INTERVAL
+        if 0 < failures < config.AUTO_SWITCH_FAILS:
+            interval = min(2, interval)
+        await asyncio.sleep(interval)
         try:
-            if config.DEMO or not core.running:
+            if config.DEMO or not collector.can_probe or _core_lock.locked():
                 failures = 0
                 last_tag = ""
                 continue
@@ -192,37 +197,38 @@ async def _auto_switch_loop() -> None:
                 tag = tags[0]
                 collector.selected = tag
                 db.set_setting("selected_tag", tag)
-            if tag != last_tag:
+            pid = core.pid
+            if tag != last_tag or pid != last_pid:
                 failures = 0
                 last_tag = tag
-            port = collector.probe_port(tag)
-            if port is None:
+                last_pid = pid
+                retry_reserves_at = 0.0
+            delay = await collector.probe_node(tag)
+            if core.pid != pid or collector.selected != tag or not _auto_switch_enabled():
+                failures = 0
                 continue
-            delay = await collector._probe(port)
             if delay is not None:
                 failures = 0
+                retry_reserves_at = 0.0
                 continue
             failures += 1
             if failures < config.AUTO_SWITCH_FAILS:
                 db.add_event("warn", f"узел {tag}: нет ответа ({failures}/{config.AUTO_SWITCH_FAILS})")
                 continue
 
-            lat = db.latency_latest()
-            candidates = []
-            for t in tags:
-                if t == tag:
-                    continue
-                row = lat.get(t) or {}
-                if row.get("ok") and row.get("delay_ms") is not None:
-                    candidates.append((int(row["delay_ms"]), t))
-            if not candidates:
-                db.add_event("warn", "автопереключение: нет других живых узлов")
+            if time.monotonic() < retry_reserves_at:
+                continue
+            candidates = await collector.probe_reserves(tag)
+            if core.pid != pid or collector.selected != tag or not _auto_switch_enabled():
                 failures = 0
                 continue
-            candidates.sort()
-            new_tag, best_delay = candidates[0][1], candidates[0][0]
+            if not candidates:
+                db.add_event("warn", "автопереключение: нет других живых узлов")
+                retry_reserves_at = time.monotonic() + 30
+                continue
+            best_delay, new_tag = candidates[0]
             async with _core_lock:
-                if collector.selected != tag:
+                if core.pid != pid or collector.selected != tag or not _auto_switch_enabled():
                     failures = 0
                     continue
                 db.add_event(
@@ -272,7 +278,7 @@ async def lifespan(app: FastAPI):
 
     adopted = await core.adopt()
     if adopted:
-        collector.on_core_start()
+        collector.on_core_start(tags)
         if collector.selected not in tags and tags:
             collector.selected = tags[0]
     elif (
@@ -430,18 +436,35 @@ async def services():
 async def overview(minutes: int = 30):
     minutes = max(1, min(minutes, 24 * 60))
     lat = db.latency_latest()
+    cutoff = time.time() - LATENCY_MAX_AGE
     nodes = []
     for n in db.list_nodes():
         item = {k: n[k] for k in ("id", "tag", "protocol", "server", "port", "sub_id")}
-        item["delay_ms"] = lat.get(n["tag"], {}).get("delay_ms")
-        item["ok"] = bool(lat.get(n["tag"], {}).get("ok", 0))
+        sample = lat.get(n["tag"], {})
+        measured_at = sample.get("ts")
+        fresh = measured_at is not None and measured_at > cutoff
+        item["delay_ms"] = sample.get("delay_ms") if fresh else None
+        item["ok"] = bool(sample.get("ok")) if fresh else None
+        item["measured_at"] = measured_at
         nodes.append(item)
     return {
         "nodes": nodes,
         "traffic": db.traffic_series(minutes * 60),
         "selected": collector.selected,
         "auto_switch": _auto_switch_enabled(),
+        "can_probe": collector.can_probe,
+        "catalog_pending": collector.catalog_pending,
     }
+
+
+@app.post("/api/nodes/probe")
+async def probe_nodes(full: bool = False):
+    if not collector.can_probe:
+        if full:
+            raise HTTPException(409, "Сначала запустите прокси")
+    else:
+        collector.request_catalog(full)
+    return {"pending": collector.catalog_pending}
 
 
 @app.get("/api/connections")
@@ -563,6 +586,7 @@ async def del_sub(sub_id: int):
                 db.set_setting("core_wanted", "0")
                 db.set_setting("tun_wanted", "0")
                 await core.stop()
+                collector.on_core_stop()
     return {"ok": True}
 
 
@@ -579,6 +603,7 @@ async def core_stop():
         db.set_setting("core_wanted", "0")
         db.set_setting("tun_wanted", "0")
         await core.stop()
+        collector.on_core_stop()
     return {"ok": True}
 
 

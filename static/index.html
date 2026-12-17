@@ -91,7 +91,7 @@
         <div class="card nodes-card">
           <div class="label">Узлы</div>
           <div class="value" id="m-nodes">—</div>
-          <div class="card-sub" id="m-nodes-sub">онлайн / всего</div>
+        <div class="card-sub" id="m-nodes-sub">ответили недавно / всего</div>
         </div>
       </div>
 
@@ -133,12 +133,13 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="nodes-panel">
         <div class="panel-head">
           <div>
             <h2>Узлы <span id="nodes-count" class="count-pill"></span></h2>
-            <div class="panel-sub">Задержка измеряется автоматически каждые 30 секунд</div>
+            <div class="panel-sub">Замеры обновляются порциями, пока список виден</div>
           </div>
+          <button class="small ghost" id="nodes-probe" disabled>Проверить все</button>
         </div>
         <div class="toolbar">
           <div class="search-wrap">
@@ -314,6 +315,6 @@
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=20261217d"></script>
+  <script src="/static/app.js?v=20261217e"></script>
 </body>
 </html>

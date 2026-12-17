@@ -1,8 +1,14 @@
+import asyncio
 import base64
 import json
+import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from app import config, core, pac, subscriptions, tun
+import httpx
+
+from app import collector, config, core, pac, subscriptions, tun
 
 
 class SubscriptionTests(unittest.TestCase):
@@ -131,6 +137,92 @@ class TunConfigTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0][0], "error")
         self.assertIn("dns: exchange failed", items[0][1])
+
+
+class CollectorTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.object(config, "DEMO", False))
+        self.collector = collector.Collector(SimpleNamespace(running=True, pid=123))
+        self.collector.on_core_start(["active", "one", "two", "three", "four", "five"])
+
+    async def test_concurrent_consumers_share_a_probe_and_one_sample(self):
+        with patch.object(self.collector, "_probe", return_value=25) as probe, \
+             patch.object(collector.db, "add_latency") as record:
+            results = await asyncio.gather(self.collector.probe_node("one"), self.collector.probe_node("one"))
+        self.assertEqual(results, [25, 25])
+        probe.assert_awaited_once_with(config.PROBE_BASE + 1)
+        record.assert_called_once_with("one", 25, True)
+
+    async def test_catalog_batches_only_when_requested(self):
+        now = time.time()
+        with patch.object(self.collector, "probe_node", return_value=25) as probe, \
+             patch.object(collector.db, "latency_latest", return_value={"active": {"ts": now}}) as latest:
+            await self.collector._catalog_batch()
+            probe.assert_not_awaited()
+            latest.assert_not_called()
+            self.collector.request_catalog(full=False)
+            await self.collector._catalog_batch()
+            self.assertEqual(probe.await_count, collector.CATALOG_BATCH)
+            self.assertNotIn("active", [call.args[0] for call in probe.await_args_list])
+            await self.collector._catalog_batch()
+            self.assertEqual(probe.await_count, collector.CATALOG_BATCH)
+            self.collector.request_catalog(full=True)
+            await self.collector._catalog_batch()
+            self.assertEqual(self.collector.catalog_pending, 2)
+            await self.collector._catalog_batch()
+            self.assertEqual(self.collector.catalog_pending, 0)
+
+    async def test_reserve_requires_a_new_success_and_skips_recent_failures(self):
+        now = time.time()
+        with patch.object(collector.db, "latency_latest", return_value={
+            "one": {"ts": now, "ok": True, "delay_ms": 1},
+            "two": {"ts": now, "ok": False, "delay_ms": None},
+            "three": {"ts": now - 700, "ok": True, "delay_ms": 2},
+        }), patch.object(self.collector, "probe_node", side_effect={"one": None, "four": 100, "five": 50}.get) as probe:
+            self.assertEqual(await self.collector.probe_reserves("active"), [(50, "five"), (100, "four")])
+            self.assertEqual([call.args[0] for call in probe.await_args_list], ["one", "five", "four"])
+
+    async def test_http_probe_requires_204_and_ignores_proxy_environment(self):
+        real_client = httpx.AsyncClient
+        for status in (204, 302, 503):
+            with self.subTest(status=status):
+                def respond(request):
+                    self.assertEqual(str(request.url), "https://www.gstatic.com/generate_204")
+                    return httpx.Response(status, headers={"location": "https://example.com/"})
+
+                def client(**kwargs):
+                    self.assertEqual(kwargs.pop("proxy"), "socks5h://127.0.0.1:22000")
+                    self.assertFalse(kwargs["trust_env"])
+                    return real_client(transport=httpx.MockTransport(respond), **kwargs)
+
+                with patch.object(httpx, "AsyncClient", side_effect=client):
+                    delay = await self.collector._probe(22000)
+                if status == 204:
+                    self.assertIsInstance(delay, int)
+                else:
+                    self.assertIsNone(delay)
+
+    async def test_socks_probe_passes_hostname_to_proxy(self):
+        received = asyncio.get_running_loop().create_future()
+
+        async def socks_stub(reader, writer):
+            try:
+                await reader.readexactly(3)
+                writer.write(b"\x05\x00")
+                await writer.drain()
+                header = await reader.readexactly(5)
+                hostname = await reader.readexactly(header[4])
+                port = await reader.readexactly(2)
+                received.set_result((header[:4], hostname, int.from_bytes(port, "big")))
+                writer.write(b"\x05\x05\x00\x01\x00\x00\x00\x00\x00\x00")
+                await writer.drain()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        async with await asyncio.start_server(socks_stub, "127.0.0.1", 0) as server:
+            self.assertIsNone(await self.collector._probe(server.sockets[0].getsockname()[1]))
+            self.assertEqual(await asyncio.wait_for(received, 1), (b"\x05\x01\x00\x03", b"www.gstatic.com", 443))
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ let authAsked = false;
 let chartHover = null;
 let svcSelected = null;
 let svcData = null;
+let nextCatalogRequest = 0;
 
 const fmtRate = (n) => {
   n = n || 0;
@@ -281,9 +282,18 @@ async function renderOverview() {
   drawChart(chartData, chartHover);
 
   const total = data.nodes.length;
-  const online = data.nodes.filter((n) => n.ok || n.delay_ms != null).length;
+  const online = data.nodes.filter((n) => n.ok === true).length;
   const mNodes = $("#m-nodes");
   if (mNodes) mNodes.textContent = `${online} / ${total}`;
+  const probeButton = $("#nodes-probe");
+  probeButton.disabled = !data.can_probe || !total || data.catalog_pending > 0;
+  probeButton.textContent = data.catalog_pending ? `Осталось: ${data.catalog_pending}` : "Проверить все";
+  const panelBounds = $("#nodes-panel").getBoundingClientRect();
+  if (tab === "overview" && !document.hidden && data.can_probe && total &&
+      panelBounds.bottom > 0 && panelBounds.top < window.innerHeight && Date.now() >= nextCatalogRequest) {
+    nextCatalogRequest = Date.now() + 10000;
+    getJSON("/api/nodes/probe", { method: "POST" }).catch(() => {});
+  }
 
   const tbody = $("#nodes");
   tbody.innerHTML = "";
@@ -311,7 +321,7 @@ async function renderOverview() {
   for (const n of visible) {
     const tr = document.createElement("tr");
     const delay = n.delay_ms;
-    let badge = '<span class="placeholder-badge">—</span>';
+    let badge = `<span class="placeholder-badge">${n.measured_at ? "замер устарел" : "нет замера"}</span>`;
     if (delay != null) {
       const cls = delay < 150 ? "ok" : delay < 400 ? "mid" : "bad";
       badge = `<span class="badge ${cls}">${delay} мс</span>`;
@@ -326,7 +336,7 @@ async function renderOverview() {
       <td><div class="tag-cell"><span class="name">${esc(n.tag)}${active ? ' <span class="badge ok">активен</span>' : ""}</span></div></td>
       <td><span class="chip">${esc(n.protocol)}</span></td>
       <td class="mono" style="color:#9fb0c9">${esc(n.server)}:${esc(n.port)}</td>
-      <td>${badge}</td>
+      <td title="${n.measured_at ? `Замер ${fmtDur(Date.now() / 1000 - n.measured_at)} назад` : ""}">${badge}</td>
       <td class="right"><div class="cell-actions"><button class="small ghost" data-select="${esc(n.tag)}" ${active ? "disabled" : ""}>${active ? "Активен" : "Выбрать"}</button></div></td>`;
     tbody.appendChild(tr);
   }
@@ -954,6 +964,18 @@ $("#btn-tun-stop").onclick = () => tunAction("/api/tun/stop");
 
 $("#nodes-filter").addEventListener("input", () => renderOverview().catch(() => {}));
 $("#nodes-sort").onchange = () => renderOverview().catch(() => {});
+$("#nodes-probe").onclick = async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const { pending } = await getJSON("/api/nodes/probe?full=true", { method: "POST" });
+    button.textContent = pending ? `Осталось: ${pending}` : "Проверить все";
+    if (!pending) button.disabled = false;
+  } catch (error) {
+    button.disabled = false;
+    toast(error.message, "error");
+  }
+};
 $("#auto-switch").onchange = async (e) => {
   try {
     await getJSON("/api/settings", {
