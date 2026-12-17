@@ -356,6 +356,7 @@ tbody tr:hover { background: rgba(255, 255, 255, .028); }
 tbody tr.active-row { background: rgba(79, 140, 255, .09); }
 tbody tr.active-row td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 tbody tr.offline { opacity: .62; }
+tbody tr.disabled-row td:not(:last-child) { opacity: .55; }
 tbody tr:last-child td { border-bottom: 0; }
 td.num { font-variant-numeric: tabular-nums; }
 td.right, th.right { text-align: right; }

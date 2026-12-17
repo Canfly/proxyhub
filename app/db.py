@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS subs (
     url        TEXT NOT NULL UNIQUE,
     name       TEXT NOT NULL,
     updated_at REAL,
-    node_count INTEGER DEFAULT 0
+    node_count INTEGER DEFAULT 0,
+    enabled    INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS nodes (
@@ -90,6 +91,9 @@ def init() -> None:
     secure_path(config.DATA_DIR, is_dir=True)
     with _conn() as c:
         c.executescript(SCHEMA)
+        columns = {row["name"] for row in c.execute("PRAGMA table_info(subs)")}
+        if "enabled" not in columns:
+            c.execute("ALTER TABLE subs ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
     for p in (
         config.DB_PATH,
         config.HWID_FILE,
@@ -140,13 +144,20 @@ def executemany(sql: str, rows: list[tuple]) -> None:
 def upsert_sub(url: str, name: str) -> int:
     existing = query("SELECT id FROM subs WHERE url = ?", (url,))
     if existing:
-        execute("UPDATE subs SET name = ?, updated_at = ? WHERE id = ?", (name, time.time(), existing[0]["id"]))
+        execute(
+            "UPDATE subs SET name = ?, updated_at = ?, enabled = 1 WHERE id = ?",
+            (name, time.time(), existing[0]["id"]),
+        )
         return existing[0]["id"]
     return execute("INSERT INTO subs(url, name, updated_at) VALUES (?, ?, ?)", (url, name, time.time()))
 
 
 def list_subs() -> list[dict]:
     return query("SELECT * FROM subs ORDER BY id")
+
+
+def set_sub_enabled(sub_id: int, enabled: bool) -> None:
+    execute("UPDATE subs SET enabled = ? WHERE id = ?", (1 if enabled else 0, sub_id))
 
 
 def delete_sub(sub_id: int) -> None:
@@ -188,7 +199,8 @@ def node_summaries() -> list[dict]:
     return query(
         """SELECT nodes.id, nodes.tag, nodes.protocol, nodes.server, nodes.port,
             nodes.sub_id, sample.ts AS measured_at, sample.ok, sample.delay_ms
-        FROM nodes LEFT JOIN latency AS sample ON sample.id = (
+        FROM nodes JOIN subs ON subs.id = nodes.sub_id AND subs.enabled = 1
+        LEFT JOIN latency AS sample ON sample.id = (
             SELECT latest.id FROM latency AS latest WHERE latest.tag = nodes.tag
             ORDER BY latest.ts DESC, latest.id DESC LIMIT 1
         ) ORDER BY nodes.id"""
@@ -196,18 +208,29 @@ def node_summaries() -> list[dict]:
 
 
 def catalog_counts() -> dict:
-    return query("SELECT (SELECT COUNT(*) FROM nodes) AS nodes, (SELECT COUNT(*) FROM subs) AS subs")[0]
+    return query(
+        """SELECT
+            (SELECT COUNT(*) FROM nodes JOIN subs ON subs.id = nodes.sub_id WHERE subs.enabled = 1) AS nodes,
+            (SELECT COUNT(*) FROM subs WHERE enabled = 1) AS subs"""
+    )[0]
 
 
 def list_nodes() -> list[dict]:
-    rows = query("SELECT * FROM nodes ORDER BY id")
+    rows = query(
+        "SELECT nodes.* FROM nodes JOIN subs ON subs.id = nodes.sub_id WHERE subs.enabled = 1 ORDER BY nodes.id"
+    )
     for r in rows:
         r["outbound"] = json.loads(r["outbound"])
     return rows
 
 
 def list_node_tags() -> list[str]:
-    return [r["tag"] for r in query("SELECT tag FROM nodes ORDER BY id")]
+    return [
+        r["tag"]
+        for r in query(
+            "SELECT nodes.tag FROM nodes JOIN subs ON subs.id = nodes.sub_id WHERE subs.enabled = 1 ORDER BY nodes.id"
+        )
+    ]
 
 
 # --- metrics ---------------------------------------------------------------

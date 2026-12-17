@@ -145,6 +145,32 @@ class CatalogTransactionTests(unittest.TestCase):
             self.assertEqual(db.list_node_tags(), ["first"])
             self.assertEqual(db.list_subs()[0]["node_count"], 1)
 
+    def test_disabled_subscription_hidden_from_catalog_and_restored(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(config, "DATA_DIR", Path(directory)), \
+             patch.object(config, "DB_PATH", Path(directory) / "proxyhub-test.db"), \
+             patch.object(db, "secure_path"):
+            db.init()
+            first = db.upsert_sub("demo://first", "first")
+            second = db.upsert_sub("demo://second", "second")
+            node = {"tag": "node", "protocol": "demo", "server": "example.invalid", "port": 443, "outbound": {}}
+            db.replace_nodes(first, [{**node, "tag": "a"}])
+            db.replace_nodes(second, [{**node, "tag": "b"}])
+            self.assertEqual(db.list_node_tags(), ["a", "b"])
+
+            db.set_sub_enabled(second, False)
+            self.assertFalse(db.list_subs()[1]["enabled"])
+            self.assertEqual(db.list_node_tags(), ["a"])
+            self.assertEqual([item["tag"] for item in db.list_nodes()], ["a"])
+            self.assertEqual([item["tag"] for item in db.node_summaries()], ["a"])
+            self.assertEqual(db.catalog_counts(), {"nodes": 1, "subs": 1})
+            self.assertEqual(db.list_subs()[1]["node_count"], 1)
+
+            db.set_sub_enabled(second, True)
+            self.assertTrue(db.list_subs()[1]["enabled"])
+            self.assertEqual(db.list_node_tags(), ["a", "b"])
+            self.assertEqual(db.catalog_counts(), {"nodes": 2, "subs": 2})
+
 
 if __name__ == "__main__":
     unittest.main()

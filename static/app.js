@@ -284,20 +284,39 @@ async function renderSubs(signal) {
   tbody.innerHTML = "";
   for (const s of items) {
     const tr = document.createElement("tr");
+    tr.className = s.enabled ? "" : "disabled-row";
     tr.innerHTML = `
       <td>${esc(s.name)}</td>
       <td class="mono">${esc(s.url_masked)}</td>
       <td class="num">${esc(s.node_count)}</td>
       <td>${s.updated_at ? fmtTime(s.updated_at) : "—"}</td>
+      <td><span class="badge ${s.enabled ? "ok" : "muted"}">${s.enabled ? "включена" : "отключена"}</span></td>
       <td class="right"><div class="cell-actions">
         <button class="small ghost" data-refresh="${s.id}">Обновить</button>
+        <button class="small ghost" data-toggle="${s.id}" data-enabled="${s.enabled ? "1" : "0"}">${s.enabled ? "Отключить" : "Включить"}</button>
         <button class="small danger" data-del="${s.id}">Удалить</button>
       </div></td>`;
     tbody.appendChild(tr);
   }
   if (!items.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">Подписок нет</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Подписок нет</td></tr>';
   }
+
+  tbody.querySelectorAll("[data-toggle]").forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      const enabled = b.dataset.enabled !== "1";
+      try {
+        const r = await postJSON(`/api/subs/${b.dataset.toggle}/enabled`, { enabled });
+        toast(r.warning || (enabled ? "Подписка включена" : "Подписка отключена"), r.warning ? "warn" : "success");
+        await renderSubs();
+        tick(true);
+      } catch (e) {
+        toast(e.message, "error");
+        b.disabled = false;
+      }
+    };
+  });
 
   tbody.querySelectorAll("[data-refresh]").forEach((b) => {
     b.onclick = async () => {

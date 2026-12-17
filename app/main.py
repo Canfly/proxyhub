@@ -25,6 +25,10 @@ class SubIn(BaseModel):
     name: str = ""
 
 
+class SubEnabledIn(BaseModel):
+    enabled: bool
+
+
 class SelectIn(BaseModel):
     tag: str
 
@@ -203,6 +207,7 @@ async def subs():
             "url_masked": _mask_url(s["url"]),
             "updated_at": s["updated_at"],
             "node_count": s["node_count"],
+            "enabled": bool(s["enabled"]),
         })
     return out
 
@@ -251,9 +256,30 @@ async def refresh_sub(sub_id: int):
         if not db.sub_exists(sub_id):
             raise HTTPException(404, "подписка не найдена")
         db.replace_nodes(sub_id, nodes)
-        warning = await connection.catalog_changed_locked()
+        warning = await connection.catalog_changed_locked() if sub["enabled"] else None
     db.add_event("info", f"подписка {sub['name']}: обновлено, узлов — {len(nodes)}")
     return {"nodes": len(nodes), "warning": warning}
+
+
+@app.post("/api/subs/{sub_id}/enabled")
+async def sub_enabled(sub_id: int, body: SubEnabledIn):
+    async with _core_lock:
+        rows = [s for s in db.list_subs() if s["id"] == sub_id]
+        if not rows:
+            raise HTTPException(404, "подписка не найдена")
+        sub = rows[0]
+        if bool(sub["enabled"]) == body.enabled:
+            return {"ok": True, "enabled": body.enabled, "warning": None}
+        if not body.enabled and not db.query(
+            """SELECT 1 FROM nodes JOIN subs ON subs.id = nodes.sub_id
+            WHERE subs.id != ? AND subs.enabled = 1 LIMIT 1""",
+            (sub_id,),
+        ):
+            await connection.stop_locked()
+        db.set_sub_enabled(sub_id, body.enabled)
+        warning = await connection.catalog_changed_locked()
+    db.add_event("info", f"подписка {sub['name']}: {'включена' if body.enabled else 'отключена'}")
+    return {"ok": True, "enabled": body.enabled, "warning": warning}
 
 
 @app.delete("/api/subs/{sub_id}")
@@ -261,7 +287,11 @@ async def del_sub(sub_id: int):
     async with _core_lock:
         if not db.sub_exists(sub_id):
             return {"ok": True}
-        if not db.query("SELECT 1 FROM nodes WHERE sub_id != ? LIMIT 1", (sub_id,)):
+        if not db.query(
+            """SELECT 1 FROM nodes JOIN subs ON subs.id = nodes.sub_id
+            WHERE subs.id != ? AND subs.enabled = 1 LIMIT 1""",
+            (sub_id,),
+        ):
             await connection.stop_locked()
         db.delete_sub(sub_id)
         warning = await connection.catalog_changed_locked()
@@ -378,7 +408,7 @@ async def pac_info(mode: str = "all", host: str | None = None):
 
 
 def _seed_demo() -> None:
-    if db.list_nodes():
+    if db.list_subs():
         return
     sub_id = db.upsert_sub("demo://local", "Демо-подписка")
     nodes = []
