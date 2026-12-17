@@ -1,14 +1,20 @@
 import asyncio
 import base64
 import json
+import os
+import subprocess
+import sys
+import tempfile
 import time
 import unittest
+from contextlib import AsyncExitStack
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from app import collector, config, core, pac, subscriptions, tun
+from app import collector, config, core, main, pac, subscriptions, tun
 
 
 class SubscriptionTests(unittest.TestCase):
@@ -223,6 +229,70 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
         async with await asyncio.start_server(socks_stub, "127.0.0.1", 0) as server:
             self.assertIsNone(await self.collector._probe(server.sockets[0].getsockname()[1]))
             self.assertEqual(await asyncio.wait_for(received, 1), (b"\x05\x01\x00\x03", b"www.gstatic.com", 443))
+
+
+class DemoApiTests(unittest.IsolatedAsyncioTestCase):
+    def test_demo_environment_places_all_runtime_files_outside_working_data(self):
+        code = """from app import config
+assert not config.DATA_DIR.is_relative_to(config.ROOT / 'data')
+for name in ('DB_PATH', 'CORE_CONFIG', 'CORE_LOG', 'CORE_PID', 'ACCESS_LOG', 'HWID_FILE', 'TUN_CONFIG', 'TUN_LOG'):
+    assert getattr(config, name).parent == config.DATA_DIR, name
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=config.ROOT, capture_output=True, text=True,
+            env={**os.environ, "PROXYHUB_DEMO": "1"}, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    async def test_protected_dashboard_and_tun_fallback_through_http(self):
+        async with AsyncExitStack() as resources:
+            temp = resources.enter_context(tempfile.TemporaryDirectory())
+            directory = Path(temp)
+            resources.enter_context(patch.multiple(
+                config, DATA_DIR=directory, DEMO=True, PASSWORD="test-only",
+                DB_PATH=directory / "demo.db", CORE_CONFIG=directory / "xray.json",
+                CORE_LOG=directory / "xray.log", CORE_PID=directory / "xray.pid",
+                ACCESS_LOG=directory / "access.log", HWID_FILE=directory / "hwid",
+                TUN_CONFIG=directory / "tun.json", TUN_LOG=directory / "tun.log",
+            ))
+            resources.enter_context(patch.object(main.core, "_demo_running", False))
+            resources.enter_context(patch.object(tun, "_demo_running", False))
+            process = resources.enter_context(patch.object(asyncio, "create_subprocess_exec", side_effect=AssertionError("No real processes in demo")))
+            subscription_fetch = resources.enter_context(patch.object(main, "fetch_subscription"))
+            await resources.enter_async_context(main.app.router.lifespan_context(main.app))
+            client = await resources.enter_async_context(httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=main.app), base_url="http://testserver",
+            ))
+            self.assertEqual((await client.get("/")).status_code, 200)
+            self.assertEqual((await client.get("/wpad.dat")).status_code, 200)
+            self.assertEqual((await client.get("/api/dashboard")).status_code, 401)
+            client.headers["X-ProxyHub-Password"] = "test-only"
+
+            initial = (await client.get("/api/dashboard")).json()
+            self.assertFalse(initial["core_running"])
+            self.assertIsNone(initial["health"])
+            self.assertEqual(len((await client.get("/api/nodes")).json()["nodes"]), initial["nodes"])
+
+            result = await client.post("/api/subs", json={"url": "https://example.invalid/subscription"})
+            self.assertEqual(result.status_code, 400)
+            subscription_fetch.assert_not_called()
+
+            with patch.object(tun, "start", new_callable=AsyncMock, side_effect=RuntimeError("Не удалось запустить TUN")):
+                result = await client.post("/api/connection/start", json={"mode": "tun"})
+                self.assertEqual(result.status_code, 500)
+                self.assertIn("Xray запущен", result.json()["detail"])
+            partial = (await client.get("/api/dashboard")).json()
+            self.assertTrue(partial["core_running"])
+            self.assertFalse(partial["tun"]["running"])
+
+            self.assertEqual((await client.post("/api/connection/mode", json={"mode": "tun"})).status_code, 200)
+            self.assertTrue((await client.get("/api/dashboard")).json()["tun"]["running"])
+            self.assertEqual((await client.post("/api/connection/stop")).status_code, 200)
+            stopped = (await client.get("/api/dashboard")).json()
+            self.assertFalse(stopped["core_running"])
+            self.assertFalse(stopped["tun"]["running"])
+            self.assertIsNone(stopped["health"])
+            process.assert_not_called()
 
 
 if __name__ == "__main__":
