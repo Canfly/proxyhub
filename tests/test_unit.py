@@ -56,6 +56,19 @@ class SubscriptionTests(unittest.TestCase):
         self.assertEqual(node["outbound"]["streamSettings"]["network"], "xhttp")
         self.assertEqual(node["outbound"]["streamSettings"]["xhttpSettings"]["path"], "/test")
 
+    def test_vless_reality_spider_x(self):
+        uri = (
+            "vless://11111111-1111-1111-1111-111111111111@31.76.3.212:24443"
+            "?encryption=none&security=reality&type=tcp&flow=xtls-rprx-vision"
+            "&sni=justfunk.xyz&fp=firefox&pbk=u5ZjiAzYZhICuKVDOdL2lpkS0shyj5kOFq_fKi2FgSs"
+            "&sid=401a986bf141590d&spx=%2F#Finland"
+        )
+        node = subscriptions.parse_uri(uri)
+        reality = node["outbound"]["streamSettings"]["realitySettings"]
+        self.assertEqual(reality["spiderX"], "/")
+        self.assertEqual(reality["fingerprint"], "firefox")
+        self.assertEqual(node["outbound"]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision")
+
     def test_base64_list(self):
         raw = "trojan://pass@example.com:443?sni=example.com#T1\n"
         b64 = base64.b64encode(raw.encode()).decode()

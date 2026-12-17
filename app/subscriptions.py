@@ -175,7 +175,7 @@ def _stream_settings(net, security, sni, fp, host, path, mode=None, reality=None
             "fingerprint": fp or "chrome",
             "publicKey": (reality or {}).get("pbk", ""),
             "shortId": (reality or {}).get("sid", ""),
-            "spiderX": "",
+            "spiderX": (reality or {}).get("spx", ""),
         }
     elif sec in ("tls", "xtls"):
         ss["security"] = "tls"
@@ -216,7 +216,11 @@ def _vless(uri: str) -> dict:
         path = (q.get("serviceName") or [None])[0] or path
     reality = None
     if security == "reality":
-        reality = {"pbk": (q.get("pbk") or [""])[0], "sid": (q.get("sid") or [""])[0]}
+        reality = {
+            "pbk": (q.get("pbk") or [""])[0],
+            "sid": (q.get("sid") or [""])[0],
+            "spx": (q.get("spx") or [""])[0],
+        }
     ss = _stream_settings(
         net, security,
         (q.get("sni") or [server])[0],
