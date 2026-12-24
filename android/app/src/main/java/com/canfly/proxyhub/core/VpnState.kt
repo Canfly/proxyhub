@@ -26,7 +26,7 @@ data class LatencyInfo(
 
 /** Общее состояние VPN и логов для UI и сервиса (один процесс). */
 object VpnState {
-    private const val MAX_LOGS = 500
+    private const val MAX_LOGS = 2000
 
     val status = MutableStateFlow(VpnStatus.DISCONNECTED)
     val statusText = MutableStateFlow("Отключено")

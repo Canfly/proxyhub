@@ -8,7 +8,7 @@ from pathlib import Path
 from . import bootstrap, config
 from .platform import net, proc, shell
 
-PACKAGE_VERSION = "0.3.3"
+PACKAGE_VERSION = "0.3.4"
 
 
 def _python_cmd() -> list[str]:

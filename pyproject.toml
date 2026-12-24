@@ -1,6 +1,6 @@
 [project]
 name = "proxyhub"
-version = "0.3.3"
+version = "0.3.4"
 description = "Локальный клиент и панель для прокси-подписок (Xray-core + TUN через sing-box)"
 requires-python = ">=3.11"
 dependencies = [

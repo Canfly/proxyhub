@@ -1,6 +1,5 @@
 package com.canfly.proxyhub.vpn
 
-import android.net.ConnectivityManager
 import android.net.DnsResolver
 import android.os.Build
 import android.os.CancellationSignal
@@ -19,11 +18,12 @@ import java.util.concurrent.TimeUnit
  * DnsResolver на активной сети (Android 10+), для старых версий — InetAddress.
  * Без этого libbox вызывает nil-транспорт и роняет процесс.
  */
-class AndroidLocalDns(private val service: ProxyVpnService) : LocalDNSTransport {
+class AndroidLocalDns(
+    private val networkProvider: () -> android.net.Network?,
+) : LocalDNSTransport {
     private val executor = Executors.newCachedThreadPool()
 
-    private fun activeNetwork() =
-        runCatching { service.getSystemService(ConnectivityManager::class.java).activeNetwork }.getOrNull()
+    private fun activeNetwork() = runCatching { networkProvider() }.getOrNull()
 
     override fun raw(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 

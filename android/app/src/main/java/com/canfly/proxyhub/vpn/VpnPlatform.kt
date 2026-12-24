@@ -50,7 +50,7 @@ class SimpleNetworkInterfaceIterator(
 class VpnPlatform(private val service: ProxyVpnService) : PlatformInterface {
     private var monitorListener: InterfaceUpdateListener? = null
     private var monitorCallback: ConnectivityManager.NetworkCallback? = null
-    private val localDns: LocalDNSTransport by lazy { AndroidLocalDns(service) }
+    private val localDns: LocalDNSTransport by lazy { AndroidLocalDns { underlyingNetwork() } }
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
@@ -188,18 +188,45 @@ class VpnPlatform(private val service: ProxyVpnService) : PlatformInterface {
         }
         monitorCallback = callback
         runCatching { cm.registerDefaultNetworkCallback(callback) }
+        // сообщить текущий интерфейс сразу (не из потока Go, чтобы не было реентера)
+        android.os.Handler(android.os.Looper.getMainLooper()).post { notifyInterface() }
+    }
+
+    /** Сеть под VPN: активная немаршрутизируемая VPN-сеть не должна использоваться для DNS/монитора. */
+    private fun isVpn(network: Network): Boolean {
+        val cm = service.getSystemService(ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(network) ?: return true
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    }
+
+    fun underlyingNetwork(): Network? {
+        val cm = service.getSystemService(ConnectivityManager::class.java)
+        return runCatching {
+            val active = cm.activeNetwork
+            if (active != null && !isVpn(active) &&
+                cm.getNetworkCapabilities(active)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            ) {
+                active
+            } else {
+                cm.allNetworks.firstOrNull { network ->
+                    val caps = cm.getNetworkCapabilities(network) ?: return@firstOrNull false
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }
+            }
+        }.getOrNull()
     }
 
     private fun notifyInterface() {
         val listener = monitorListener ?: return
         val cm = service.getSystemService(ConnectivityManager::class.java)
-        val network = cm.activeNetwork ?: return
+        val network = underlyingNetwork() ?: return
         val lp = cm.getLinkProperties(network) ?: return
         val caps = cm.getNetworkCapabilities(network) ?: return
         val name = lp.interfaceName ?: return
         val index = runCatching { NetworkInterface.getByName(name)?.index ?: 0 }.getOrDefault(0)
         val expensive = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-        listener.updateDefaultInterface(name, index, expensive, false)
+        runCatching { listener.updateDefaultInterface(name, index, expensive, false) }
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
@@ -222,13 +249,13 @@ class VpnPlatform(private val service: ProxyVpnService) : PlatformInterface {
             val nif = jvmInterfaces.find { it.name == name } ?: continue
             val box = LibboxNetworkInterface()
             box.setName(name)
-            box.setDNSServer(SimpleStringIterator(lp.dnsServers.mapNotNull { it.hostAddress }))
+            box.setDNSServer(SimpleStringIterator(lp.dnsServers.mapNotNull { it.hostAddress?.substringBefore("%") }))
             box.setGateway(
                 SimpleStringIterator(
                     lp.routes.filter { it.destination.prefixLength == 0 }
                         .mapNotNull { it.gateway }
                         .filterNot { it.isAnyLocalAddress }
-                        .mapNotNull { it.hostAddress },
+                        .mapNotNull { it.hostAddress?.substringBefore("%") },
                 ),
             )
             box.setType(
@@ -244,7 +271,15 @@ class VpnPlatform(private val service: ProxyVpnService) : PlatformInterface {
             box.setAddresses(
                 SimpleStringIterator(
                     nif.interfaceAddresses.mapNotNull { addr ->
-                        addr.address?.hostAddress?.let { "$it/${addr.networkPrefixLength}" }
+                        val raw = addr.address ?: return@mapNotNull null
+                        // hostAddress у link-local IPv6 содержит зону (%wlan0), а sing-box
+                        // парсит строку как netip.Prefix и падает на зоне — убираем её
+                        val host = if (raw is java.net.Inet6Address) {
+                            java.net.InetAddress.getByAddress(raw.address)?.hostAddress
+                        } else {
+                            raw.hostAddress
+                        }
+                        host?.let { "$it/${addr.networkPrefixLength}" }
                     },
                 ),
             )

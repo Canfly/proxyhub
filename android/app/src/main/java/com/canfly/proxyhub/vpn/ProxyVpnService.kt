@@ -253,6 +253,7 @@ class ProxyVpnService : VpnService(), CommandServerHandler, CommandClientHandler
             }
             true
         } catch (t: Throwable) {
+            android.util.Log.e("ProxyHub", "switch node failed: $tag -> $internal", t)
             VpnState.log("error", "Не удалось переключить узел: ${t.message}")
             false
         }
@@ -448,7 +449,14 @@ class ProxyVpnService : VpnService(), CommandServerHandler, CommandClientHandler
     override fun writeLogs(messageList: LogIterator) {
         while (messageList.hasNext()) {
             val entry = messageList.next()
-            VpnState.log(singBoxLogLevel(entry.getLevel()), entry.getMessage() ?: "")
+            val level = entry.getLevel()
+            val message = entry.getMessage() ?: ""
+            if (level >= 5) {
+                // debug/trace ядра не засоряют экран логов и не вытесняют события приложения
+                android.util.Log.d("ProxyHub-core", message)
+            } else {
+                VpnState.log(singBoxLogLevel(level), message)
+            }
         }
     }
 
