@@ -50,6 +50,7 @@ class SimpleNetworkInterfaceIterator(
 class VpnPlatform(private val service: ProxyVpnService) : PlatformInterface {
     private var monitorListener: InterfaceUpdateListener? = null
     private var monitorCallback: ConnectivityManager.NetworkCallback? = null
+    private val localDns: LocalDNSTransport by lazy { AndroidLocalDns(service) }
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
@@ -58,6 +59,9 @@ class VpnPlatform(private val service: ProxyVpnService) : PlatformInterface {
     }
 
     override fun openTun(options: TunOptions): Int {
+        if (android.net.VpnService.prepare(service) != null) {
+            error("android: разрешение VPN не выдано")
+        }
         val builder = service.Builder()
             .setSession("ProxyHub")
             .setMtu(options.getMTU())
@@ -263,7 +267,7 @@ class VpnPlatform(private val service: ProxyVpnService) : PlatformInterface {
     override fun includeAllNetworks(): Boolean = false
     override fun clearDNSCache() {}
     override fun readWIFIState(): WIFIState? = null
-    override fun localDNSTransport(): LocalDNSTransport? = null
+    override fun localDNSTransport(): LocalDNSTransport = localDns
     override fun startNeighborMonitor(listener: NeighborUpdateListener?) {}
     override fun closeNeighborMonitor(listener: NeighborUpdateListener?) {}
     override fun registerMyInterface(name: String?) {}

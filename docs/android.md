@@ -55,6 +55,47 @@ ls app/build/outputs/apk/debug/
 `ANDROID_HOME` должен указывать на Android SDK. Ядро можно обновить, изменив
 версию/URL/SHA-256 в `packaging/android-versions.json`.
 
+## Почему Android предупреждает и как подписать
+
+- Предупреждения «установка из неизвестного источника» / Play Protect появляются у любого
+  APK, установленного не из Google Play, — подписью это не убирается полностью. Для
+  распространения нужен Google Play (с декларацией VpnService), RuStore или F-Droid.
+- Debug-ключ (`android/debug.keystore`) лежит в репозитории и одинаков у всех: он годится
+  только для тестов и обновлений поверх debug-сборок. Для публикации сделайте свой release-ключ.
+- После перехода с debug-ключа на release-ключ приложение один раз нужно переустановить
+  (подписи не совпадают, данные при удалении старой версии теряются).
+
+```bash
+keytool -genkeypair -v -keystore proxyhub-release.jks -alias proxyhub \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 proxyhub-release.jks > proxyhub-release.b64   # для GitHub Secrets
+```
+
+Локальная сборка: создайте `android/keystore.properties` (в `.gitignore`):
+
+```properties
+storeFile=/путь/к/proxyhub-release.jks
+storePassword=...
+keyAlias=proxyhub
+keyPassword=...
+```
+
+и выполните `cd android && ./gradlew :app:assembleRelease` — APK появится в
+`app/build/outputs/apk/release/app-arm64-v8a-release.apk`. Проверка подписи:
+`apksigner verify --print-certs app-arm64-v8a-release.apk`.
+
+Для CI (`Canfly/proxyhub`, workflow `release.yml` на тег `v*`):
+
+```bash
+gh secret set ANDROID_KEYSTORE_B64 -R Canfly/proxyhub < proxyhub-release.b64
+gh secret set ANDROID_KEYSTORE_PASSWORD -R Canfly/proxyhub
+gh secret set ANDROID_KEY_ALIAS -R Canfly/proxyhub          # например: proxyhub
+gh secret set ANDROID_KEY_PASSWORD -R Canfly/proxyhub
+```
+
+Пока секретов нет, workflow собирает debug-подписанные APK (их можно ставить и
+обновлять, но Play Protect относится к ним как к отладочным).
+
 ## Подпись release-APK
 
 `android/app/build.gradle.kts` читает параметры подписи из env-переменных или
