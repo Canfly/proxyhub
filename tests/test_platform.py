@@ -212,27 +212,38 @@ class ApiSetupTests(unittest.TestCase):
 
     def test_lan_access_requires_password_and_writes_config(self):
         from fastapi.testclient import TestClient
-        from app import main
+        from app import db, main
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = Path(tmp)
-            with patch.multiple(config, CONFIG_DIR=cfg, PASSWORD="", LISTEN_HOST="127.0.0.1"), \
-                 patch.object(main, "db", SimpleNamespace(set_setting=lambda *a, **k: None, get_setting=lambda *a, **k: None, add_event=lambda *a, **k: None)):
-                client = TestClient(main.app)
-                r = client.post("/api/settings/lan", json={"enabled": True})
-                self.assertEqual(r.status_code, 400)
-                r = client.post("/api/settings/lan", json={"enabled": True, "password": "abc"})
-                self.assertEqual(r.status_code, 400)
-                r = client.post("/api/settings/lan", json={"enabled": True, "password": "strong-pass"})
-                self.assertEqual(r.status_code, 200, r.text)
-                saved = json.loads((cfg / "config.json").read_text())
-                self.assertEqual(saved["proxyhub_web_host"], "0.0.0.0")
-                self.assertEqual(saved["proxyhub_password"], "strong-pass")
-                self.assertEqual(config.PASSWORD, "strong-pass")
-                r = client.post("/api/settings/lan", json={"enabled": False}, headers={"x-proxyhub-password": "strong-pass"})
-                self.assertEqual(r.status_code, 200)
-                self.assertEqual(json.loads((cfg / "config.json").read_text())["proxyhub_web_host"], "127.0.0.1")
-                config.PASSWORD = ""
-
+            tmp = Path(tmp)
+            cfg = tmp / "config"
+            data = tmp / "data"
+            data.mkdir(parents=True, exist_ok=True)
+            with patch.multiple(
+                config,
+                CONFIG_DIR=cfg, DATA_DIR=data, DB_PATH=data / "test.db",
+                CORE_CONFIG=data / "xray.json", CORE_LOG=data / "xray.log", CORE_PID=data / "xray.pid",
+                ACCESS_LOG=data / "access.log", HWID_FILE=data / "hwid",
+                TUN_CONFIG=data / "tun.json", TUN_LOG=data / "tun.log",
+                PASSWORD="", LISTEN_HOST="127.0.0.1",
+            ):
+                db.init()
+                try:
+                    client = TestClient(main.app)
+                    r = client.post("/api/settings/lan", json={"enabled": True})
+                    self.assertEqual(r.status_code, 400)
+                    r = client.post("/api/settings/lan", json={"enabled": True, "password": "abc"})
+                    self.assertEqual(r.status_code, 400)
+                    r = client.post("/api/settings/lan", json={"enabled": True, "password": "strong-pass"})
+                    self.assertEqual(r.status_code, 200, r.text)
+                    saved = json.loads((cfg / "config.json").read_text(encoding="utf-8"))
+                    self.assertEqual(saved["proxyhub_web_host"], "0.0.0.0")
+                    self.assertEqual(saved["proxyhub_password"], "strong-pass")
+                    self.assertEqual(config.PASSWORD, "strong-pass")
+                    r = client.post("/api/settings/lan", json={"enabled": False}, headers={"x-proxyhub-password": "strong-pass"})
+                    self.assertEqual(r.status_code, 200)
+                    self.assertEqual(json.loads((cfg / "config.json").read_text(encoding="utf-8"))["proxyhub_web_host"], "127.0.0.1")
+                finally:
+                    config.PASSWORD = ""
 
 if __name__ == "__main__":
     unittest.main()

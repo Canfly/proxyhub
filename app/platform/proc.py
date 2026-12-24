@@ -13,9 +13,41 @@ except Exception:  # pragma: no cover - psutil есть в зависимост�
 IS_WINDOWS = os.name == "nt"
 
 
+def _win_handle(pid: int, access: int):
+    """Открыть процесс через WinAPI (без TERMINATE_PROCESS по сигналу 0)."""
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(access, False, int(pid))
+    if not handle:
+        return None
+    return handle
+
+
 def pid_alive(pid: int | None) -> bool:
-    if not pid:
+    if not pid or pid <= 0:
         return False
+    if IS_WINDOWS:
+        # os.kill(pid, 0) на Windows завершает процесс — используем psutil/WinAPI
+        if psutil is not None:
+            try:
+                return psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+            except Exception:
+                return False
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = _win_handle(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_ulong()
+                if ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return code.value == 259  # STILL_ACTIVE
+                return False
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            return False
     try:
         os.kill(pid, 0)
         return True
@@ -179,10 +211,23 @@ async def terminate_pid(pid: int, timeout: float = 5.0) -> None:
                 return
         except Exception:
             pass
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
+    if IS_WINDOWS:
+        try:
+            import ctypes
+            PROCESS_TERMINATE = 0x0001
+            handle = _win_handle(pid, PROCESS_TERMINATE)
+            if handle:
+                try:
+                    ctypes.windll.kernel32.TerminateProcess(handle, 1)
+                finally:
+                    ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            pass
+    else:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
     loops = max(1, int(timeout / 0.1))
     for _ in range(loops):
         if not pid_alive(pid):
@@ -192,6 +237,14 @@ async def terminate_pid(pid: int, timeout: float = 5.0) -> None:
         if IS_WINDOWS:
             if psutil is not None:
                 psutil.Process(pid).kill()
+            else:
+                import ctypes
+                handle = _win_handle(pid, 0x0001)
+                if handle:
+                    try:
+                        ctypes.windll.kernel32.TerminateProcess(handle, 1)
+                    finally:
+                        ctypes.windll.kernel32.CloseHandle(handle)
         else:
             os.kill(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError, OSError):
@@ -216,7 +269,7 @@ def find_processes(name_fragment: str, config_fragment: str = "", cwd: str | Non
     parent = os.getppid()
     if psutil is None:
         return found
-    for p in psutil.process_iter(["cmdline", "cwd"]):
+    for p in psutil.process_iter(["cmdline", "cwd", "name"]):
         try:
             if p.pid in (me, parent):
                 continue
