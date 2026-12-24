@@ -116,9 +116,6 @@ jobs:
           if [ -f "$OUT/$SRC/app-universal-$SRC.apk" ]; then
             cp "$OUT/$SRC/app-universal-$SRC.apk" "dist-android/ProxyHub-Android-${VERSION}-universal.apk"
           fi
-          if [ "$SRC" = "release" ] && [ -f "$OUT/debug/app-universal-debug.apk" ]; then
-            cp "$OUT/debug/app-universal-debug.apk" "dist-android/ProxyHub-Android-${VERSION}-debug.apk"
-          fi
           cd dist-android
           sha256sum *.apk > SHA256SUMS
           cat SHA256SUMS
