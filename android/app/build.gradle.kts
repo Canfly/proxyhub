@@ -27,11 +27,19 @@ android {
         applicationId = "com.canfly.proxyhub"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.1"
+        versionCode = 4
+        versionName = "0.3.2"
     }
 
     signingConfigs {
+        // постоянный debug-ключ в репозитории: CI-сборки обновляются поверх друг друга
+        // без ошибки «приложение не установлено» из-за разных debug-ключей раннеров
+        getByName("debug") {
+            storeFile = rootProject.file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         val storePath = signingValue("ANDROID_KEYSTORE_PATH", "storeFile")
         if (storePath != null && file(storePath).exists()) {
             create("release") {
