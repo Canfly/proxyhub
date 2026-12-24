@@ -1,7 +1,6 @@
 """TUN-бэкенд для Linux: systemd-сервис proxyhub-tun + точечное правило sudoers."""
 import asyncio
 import os
-import pwd
 import shutil
 import subprocess
 import sys
@@ -20,10 +19,15 @@ def unit_path() -> str:
     return getattr(config, "TUN_UNIT_PATH", "/etc/systemd/system/proxyhub-tun.service")
 
 
+def _pwd():
+    """Модуль pwd есть только на POSIX; на Windows функции бэкенда не вызываются."""
+    import pwd
+    return pwd
+
+
 def _user_home() -> str:
     try:
-        import pwd
-        return pwd.getpwuid(os.getuid()).pw_dir
+        return _pwd().getpwuid(os.getuid()).pw_dir
     except Exception:
         return str(Path.home())
 
@@ -91,10 +95,10 @@ def run_user() -> str:
             return sudo_user
         parent = os.getppid()
         try:
-            return pwd.getpwuid(os.stat(f"/proc/{parent}").st_uid).pw_name
+            return _pwd().getpwuid(os.stat(f"/proc/{parent}").st_uid).pw_name
         except Exception:
             pass
-    return pwd.getpwuid(os.geteuid()).pw_name
+    return _pwd().getpwuid(os.geteuid()).pw_name
 
 
 def build_unit(user: str, home: str) -> str:
@@ -139,7 +143,7 @@ def install(as_root: bool = False) -> tuple[bool, str]:
         )
     user = run_user()
     try:
-        home = pwd.getpwnam(user).pw_dir
+        home = _pwd().getpwnam(user).pw_dir
     except KeyError:
         return False, f"не найден пользователь {user}"
     if not os.path.exists(config.SINGBOX_BIN):
