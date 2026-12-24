@@ -100,4 +100,64 @@ class ConfigBuilderTest {
     fun emptyNodesRaises() {
         assertThrows(ConfigException::class.java) { ConfigBuilder.build(emptyList(), null) }
     }
+
+    @Test
+    fun routeRulesUseSingBoxInboundField() {
+        val nodes = listOf(node("Reality", vlessReality), node("Trojan", trojanWs))
+        val root = json.parseToJsonElement(ConfigBuilder.build(nodes, "Reality").json).jsonObject
+        val rules = root["route"]!!.jsonObject["rules"]!!.jsonArray.map { it.jsonObject }
+        val probeRule = rules.first { it.containsKey("inbound") }
+        assertEquals(listOf("probe-0"), probeRule["inbound"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(rules.none { it.containsKey("inboundTag") })
+    }
+
+    @Test
+    fun generatedConfigPassesSingBoxCheckWhenBinaryAvailable() {
+        val candidates = listOf(
+            System.getenv("PROXYHUB_SINGBOX"),
+            "../../bin/sing-box",
+            "../bin/sing-box",
+            "bin/sing-box",
+        ).filterNotNull().map { java.io.File(it) }
+        val binary = candidates.firstOrNull { it.isFile && it.canExecute() }
+        org.junit.Assume.assumeTrue("sing-box binary not available", binary != null)
+
+        val vmessPayload = """{"v":"2","ps":"VMess","add":"example.org","port":"443","id":"11111111-1111-1111-1111-111111111111",
+            "aid":"0","net":"ws","path":"/ws","host":"cdn.example.org","tls":"tls","sni":"cdn.example.org"}"""
+        val vmessUri = "vmess://" + java.util.Base64.getEncoder().encodeToString(vmessPayload.toByteArray())
+        val nodes = listOf(
+            node("Reality", vlessReality),
+            node("Trojan", trojanWs),
+            node("VMess", vmessUri),
+            node("SS", "ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ=@example.net:8388#SS"),
+            node(
+                "GRPC",
+                "vless://11111111-1111-1111-1111-111111111111@example.com:443" +
+                    "?type=grpc&serviceName=svc&security=tls&sni=example.com#GRPC",
+            ),
+            node(
+                "HTTPUpgrade",
+                "vless://11111111-1111-1111-1111-111111111111@example.com:443" +
+                    "?type=httpupgrade&path=%2Fup&host=cdn.example.com&security=tls&sni=example.com#HTTPUpgrade",
+            ),
+            node(
+                "H2",
+                "vless://11111111-1111-1111-1111-111111111111@example.com:443" +
+                    "?type=http&path=%2Fh2&host=cdn.example.com&security=tls&sni=example.com#H2",
+            ),
+        )
+        val cfg = ConfigBuilder.build(nodes, "Reality")
+        val tmp = java.io.File.createTempFile("proxyhub-config", ".json")
+        try {
+            tmp.writeText(cfg.json)
+            val process = ProcessBuilder(binary!!.absolutePath, "check", "-c", tmp.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().readText()
+            val code = process.waitFor()
+            assertEquals("sing-box check failed: $output", 0, code)
+        } finally {
+            tmp.delete()
+        }
+    }
 }

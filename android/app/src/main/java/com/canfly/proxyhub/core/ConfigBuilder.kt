@@ -145,7 +145,7 @@ object ConfigBuilder {
             add(buildJsonObject { put("action", "sniff") })
             for ((index, node) in supported.withIndex()) {
                 add(buildJsonObject {
-                    putJsonArray("inboundTag") { add(JsonPrimitive("probe-$index")) }
+                    putJsonArray("inbound") { add(JsonPrimitive("probe-$index")) }
                     put("outbound", internalTags[index])
                 })
             }
@@ -191,6 +191,7 @@ object ConfigBuilder {
             put("outbounds", outbounds)
             putJsonObject("route") {
                 put("auto_detect_interface", true)
+                put("default_domain_resolver", "local")
                 put("final", SELECTOR_TAG)
                 put("rules", rules)
             }
