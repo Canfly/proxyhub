@@ -90,7 +90,7 @@ android/app/src/main/java/com/canfly/proxyhub/
   subs/SubscriptionFetcher.kt  загрузка с заголовками Happ
   core/ConfigBuilder.kt        Xray outbound -> sing-box JSON, selector, probe-порты
   core/VpnState.kt             состояние для UI: статус, трафик, логи, задержки
-  data/                        Room (subs, nodes, latency, events), Prefs (HWID, выбор)
+  storage/                     Room (subs, nodes, latency, events), Prefs (HWID, выбор)
   monitor/Probe.kt             проверка через локальный SOCKS (gstatic/204)
   monitor/AutoSwitch.kt        порог сбоев и выбор лучшего резерва
   monitor/HealthMonitor.kt     цикл проверки выбранного узла и авторезерва

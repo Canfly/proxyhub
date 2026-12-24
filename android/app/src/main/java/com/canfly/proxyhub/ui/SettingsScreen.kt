@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.canfly.proxyhub.BuildConfig
 import com.canfly.proxyhub.core.VpnState
-import com.canfly.proxyhub.data.AppRepository
+import com.canfly.proxyhub.storage.AppRepository
 import com.canfly.proxyhub.ui.theme.TextMuted
 import io.nekohasekai.libbox.Libbox
 

@@ -1,6 +1,6 @@
 package com.canfly.proxyhub.core
 
-import com.canfly.proxyhub.data.NodeEntity
+import com.canfly.proxyhub.storage.NodeEntity
 import com.canfly.proxyhub.subs.bool
 import com.canfly.proxyhub.subs.int
 import com.canfly.proxyhub.subs.str

@@ -1,9 +1,9 @@
 package com.canfly.proxyhub
 
 import android.app.Application
-import com.canfly.proxyhub.data.AppDatabase
-import com.canfly.proxyhub.data.AppRepository
-import com.canfly.proxyhub.data.Prefs
+import com.canfly.proxyhub.storage.AppDatabase
+import com.canfly.proxyhub.storage.AppRepository
+import com.canfly.proxyhub.storage.Prefs
 
 class ProxyHubApp : Application() {
     lateinit var prefs: Prefs

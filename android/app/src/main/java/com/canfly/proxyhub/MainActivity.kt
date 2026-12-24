@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ProxyHubRoot(repo: com.canfly.proxyhub.data.AppRepository) {
+private fun ProxyHubRoot(repo: com.canfly.proxyhub.storage.AppRepository) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(0) }

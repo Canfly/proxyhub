@@ -1,7 +1,7 @@
 package com.canfly.proxyhub.subs
 
 import android.os.Build
-import com.canfly.proxyhub.data.Prefs
+import com.canfly.proxyhub.storage.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull

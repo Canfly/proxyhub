@@ -2,7 +2,7 @@ package com.canfly.proxyhub
 
 import com.canfly.proxyhub.core.ConfigBuilder
 import com.canfly.proxyhub.core.ConfigException
-import com.canfly.proxyhub.data.NodeEntity
+import com.canfly.proxyhub.storage.NodeEntity
 import com.canfly.proxyhub.subs.SubscriptionParser
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray

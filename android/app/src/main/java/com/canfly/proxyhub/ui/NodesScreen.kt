@@ -35,8 +35,8 @@ import androidx.compose.ui.unit.sp
 import com.canfly.proxyhub.core.ConfigBuilder
 import com.canfly.proxyhub.core.VpnState
 import com.canfly.proxyhub.core.VpnStatus
-import com.canfly.proxyhub.data.AppRepository
-import com.canfly.proxyhub.data.NodeEntity
+import com.canfly.proxyhub.storage.AppRepository
+import com.canfly.proxyhub.storage.NodeEntity
 import com.canfly.proxyhub.ui.theme.Accent
 import com.canfly.proxyhub.ui.theme.Amber
 import com.canfly.proxyhub.ui.theme.Green
