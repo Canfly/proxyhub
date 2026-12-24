@@ -162,3 +162,15 @@ details summary { cursor: pointer; width: fit-content; padding: 10px 0; }
   #tab-nodes .toolbar, #tab-logs .toolbar { flex-wrap: wrap; }
   .form-grid { min-width: 0; }
 }
+
+/* --- подготовка приложения и настройки LAN --- */
+.setup-banner { padding: 16px 18px; margin-bottom: 20px; border: 1px solid rgba(239, 189, 116, .3); background: rgba(239, 189, 116, .06); display: grid; gap: 10px; }
+.setup-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; }
+.setup-head h2 { margin: 0; }
+.setup-banner.error { border-color: rgba(255, 137, 137, .35); background: rgba(255, 137, 137, .06); }
+.setup-progress { height: 6px; border-radius: 99px; background: var(--panel-3); overflow: hidden; }
+.setup-bar { height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
+.setup-manual { color: var(--muted); font-size: 12px; }
+.setup-manual summary { cursor: pointer; }
+.lan-controls { display: grid; gap: 10px; margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.lan-controls .form-grid { grid-template-columns: 1fr auto; }

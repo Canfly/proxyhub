@@ -1,0 +1,77 @@
+{
+  "updated": "2026-12-24",
+  "packages": {
+    "xray": {
+      "version": "26.11.9",
+      "repo": "https://github.com/XTLS/Xray-core",
+      "license": "MPL-2.0",
+      "platforms": {
+        "linux-amd64": {
+          "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip",
+          "archive_name": "Xray-linux-64.zip",
+          "sha256": "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82",
+          "binary": "xray",
+          "member": "xray",
+          "extra": [
+            {"name": "geoip.dat", "member": "geoip.dat"},
+            {"name": "geosite.dat", "member": "geosite.dat"}
+          ]
+        },
+        "linux-arm64": {
+          "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-arm64-v8a.zip",
+          "archive_name": "Xray-linux-arm64-v8a.zip",
+          "sha256": "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be",
+          "binary": "xray",
+          "member": "xray",
+          "extra": [
+            {"name": "geoip.dat", "member": "geoip.dat"},
+            {"name": "geosite.dat", "member": "geosite.dat"}
+          ]
+        },
+        "windows-amd64": {
+          "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip",
+          "archive_name": "Xray-windows-64.zip",
+          "sha256": "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d",
+          "binary": "xray.exe",
+          "member": "xray.exe",
+          "extra": [
+            {"name": "geoip.dat", "member": "geoip.dat"},
+            {"name": "geosite.dat", "member": "geosite.dat"},
+            {"name": "wintun.dll", "member": "wintun.dll"}
+          ]
+        }
+      }
+    },
+    "singbox": {
+      "version": "1.14.9",
+      "repo": "https://github.com/SagerNet/sing-box",
+      "license": "GPL-3.0",
+      "platforms": {
+        "linux-amd64": {
+          "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64.tar.gz",
+          "archive_name": "sing-box-1.14.9-linux-amd64.tar.gz",
+          "sha256": "24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33",
+          "binary": "sing-box",
+          "member": "sing-box-1.14.9-linux-amd64/sing-box"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-arm64.tar.gz",
+          "archive_name": "sing-box-1.14.9-linux-arm64.tar.gz",
+          "sha256": "4b5430e10694163a03abe0781213a4e1d9120394c21b65edcd6337d1b3a0d505",
+          "binary": "sing-box",
+          "member": "sing-box-1.14.9-linux-arm64/sing-box"
+        },
+        "windows-amd64": {
+          "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-windows-amd64.zip",
+          "archive_name": "sing-box-1.14.9-windows-amd64.zip",
+          "sha256": "51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1",
+          "binary": "sing-box.exe",
+          "member": "sing-box-1.14.9-windows-amd64/sing-box.exe",
+          "extra": [
+            {"name": "libcronet.dll", "member": "sing-box-1.14.9-windows-amd64/libcronet.dll"}
+          ]
+        }
+      }
+    }
+  }
+}

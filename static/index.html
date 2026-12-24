@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>ProxyHub</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=route1">
+  <link rel="stylesheet" href="/static/style.css?v=setup1">
   <link rel="stylesheet" href="/static/workspace.css?v=route1">
 </head>
 <body>
@@ -61,6 +61,26 @@
   </div>
 
   <main>
+    <section id="setup-banner" class="panel setup-banner hidden" aria-live="polite">
+      <div class="setup-head">
+        <h2>Подготовка приложения</h2>
+        <span class="hint" id="setup-hint">Нужны ядра Xray и sing-box, чтобы прокси заработал.</span>
+      </div>
+      <div class="setup-progress hidden" id="setup-progress"><div class="setup-bar" id="setup-bar"></div></div>
+      <p id="setup-status" class="panel-sub"></p>
+      <div class="row wrap">
+        <button id="setup-cores">Скачать ядра</button>
+        <button id="setup-retry" class="ghost hidden">Повторить</button>
+        <button id="setup-tun-btn" class="ghost hidden">Настроить TUN</button>
+        <button id="setup-shortcut-btn" class="ghost hidden">Создать ярлык</button>
+      </div>
+      <details class="setup-manual"><summary>Установить без интернета</summary>
+        <div class="form-grid" style="margin-top:10px">
+          <input id="setup-dir" placeholder="Каталог с готовыми файлами xray, sing-box, geoip.dat, geosite.dat">
+          <button id="setup-copy" class="ghost">Скопировать из каталога</button>
+        </div>
+      </details>
+    </section>
     <header class="page-heading"><h1 id="page-title" tabindex="-1">Подключение</h1><span id="status" class="pill">Связываемся с панелью…</span><button class="ghost hidden" id="retry-auth">Ввести пароль</button></header>
     <section id="tab-overview" aria-labelledby="page-title">
       <div class="route-panel" id="connection-route" data-state="loading">
@@ -278,7 +298,7 @@
     </section>
     <section id="tab-settings" class="hidden">
       <div class="panel settings-panel"><h2>Восстановление подключения</h2><p class="panel-sub">Авторезерв проверяет текущий узел и при повторных сбоях переключает на проверенный резервный.</p><label class="check"><input type="checkbox" id="settings-auto"> Автопереключение при сбоях</label></div>
-      <div class="panel settings-panel"><h2>Системный режим и локальная сеть</h2><p id="settings-tun"></p><p>Первоначальная настройка TUN: <code>sudo bash scripts/setup-tun.sh</code>.</p><p id="settings-auth"></p><a href="#pac">Адреса для других устройств →</a></div>
+      <div class="panel settings-panel"><h2>Системный режим и локальная сеть</h2><p id="settings-tun"></p><p id="settings-tun-hint" class="hidden"></p><div class="row wrap"><button id="settings-tun-install">Настроить TUN</button></div><p id="settings-auth"></p><div class="lan-controls"><label class="check"><input type="checkbox" id="settings-lan"> Доступ из локальной сети (PAC/WPAD и другие устройства)</label><div class="form-grid"><input id="settings-lan-password" type="password" autocomplete="new-password" placeholder="Пароль панели (обязателен для доступа из LAN)"><button id="settings-lan-save" class="ghost">Применить</button></div><p class="hint" id="settings-lan-hint">По умолчанию панель доступна только на этом компьютере. При включении доступа из сети задайте пароль — прокси-порты 2080/2081 открыты для LAN без пароля, не пробрасывайте их в интернет.</p></div><div class="row wrap"><button id="settings-shortcut" class="ghost">Создать ярлык приложения</button></div><a href="#pac">Адреса для других устройств →</a></div>
     </section>
   </main>
 
@@ -293,6 +313,6 @@
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <dialog id="action-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title"></h2><p id="dialog-message"></p><input id="dialog-password" class="hidden" type="password" autocomplete="current-password" aria-label="Пароль панели"><div class="row"><button type="button" id="dialog-cancel" class="ghost">Отмена</button><button id="dialog-ok" value="ok">Подтвердить</button></div></form></dialog>
-  <script type="module" src="/static/app.js?v=subtoggle1"></script>
+  <script type="module" src="/static/app.js?v=setup1"></script>
 </body>
 </html>

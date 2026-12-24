@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Установить зависимости
+        run: uv sync
+      - name: Тесты
+        run: uv run python -m unittest discover -s tests -v
+      - name: Проверка манифеста ядер
+        run: uv run python -m app.cli status

@@ -11,14 +11,9 @@ _lock = threading.Lock()
 
 
 def secure_path(path, is_dir: bool = False) -> None:
-    """Ограничить права доступа к файлам с секретами/данными."""
-    try:
-        if is_dir:
-            os.chmod(path, 0o700)
-        elif os.path.exists(path):
-            os.chmod(path, 0o600)
-    except OSError:
-        pass
+    """Ограничить права доступа к файлам с секретами/данными (no-op на Windows)."""
+    from .platform.security import harden
+    harden(path, is_dir=is_dir)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS subs (

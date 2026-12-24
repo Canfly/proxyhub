@@ -1,4 +1,5 @@
 import asyncio
+import json
 import random
 import time
 from contextlib import asynccontextmanager
@@ -10,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, db, pac, tun
+from . import bootstrap, config, db, installation, pac, tun
 from .collector import Collector, _DEMO_TAGS
 from .connection import Connection, ConnectionError
 from .core import Core
@@ -39,6 +40,11 @@ class SettingsIn(BaseModel):
 
 class ModeIn(BaseModel):
     mode: Literal["proxy", "tun"]
+
+
+class LanIn(BaseModel):
+    enabled: bool
+    password: str | None = None
 
 
 core = Core()
@@ -76,6 +82,16 @@ async def _start_core(tag: str | None = None) -> dict:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init()
+    saved_host = db.get_setting("web_host", "")
+    if saved_host:
+        config.LISTEN_HOST = saved_host
+    if not config.PASSWORD:
+        try:
+            saved_password = json.loads((config.CONFIG_DIR / "config.json").read_text(encoding="utf-8")).get("proxyhub_password")
+        except (OSError, ValueError):
+            saved_password = None
+        if saved_password:
+            config.PASSWORD = str(saved_password)
     try:
         await asyncio.to_thread(db.prune, None, True)
     except Exception as exc:
@@ -164,11 +180,33 @@ async def auth_middleware(request: Request, call_next):
     if not config.PASSWORD:
         return await call_next(request)
     path = request.url.path
-    if path == "/" or path.startswith("/static/") or path in ("/pac", "/wpad.dat"):
+    if path == "/" or path.startswith("/static/") or path in ("/pac", "/wpad.dat", "/api/install/status", "/api/shutdown"):
         return await call_next(request)
     if request.headers.get("x-proxyhub-password") == config.PASSWORD:
         return await call_next(request)
     return JSONResponse({"detail": "требуется пароль панели"}, status_code=401)
+
+
+@app.post("/api/shutdown")
+async def shutdown(request: Request):
+    """Остановить процесс панели (для `proxyhub stop`). Нужен токен из каталога конфигурации."""
+    supplied = request.headers.get("x-proxyhub-token", "")
+    try:
+        expected = (config.CONFIG_DIR / "shutdown.token").read_text(encoding="utf-8").strip()
+    except OSError:
+        expected = ""
+    import hmac
+    if not expected or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(403, "нет доступа")
+    server = getattr(app.state, "server", None)
+    if server is not None:
+        server.should_exit = True
+    else:
+        import os as _os
+        import signal as _signal
+        import threading as _threading
+        _threading.Timer(0.1, lambda: _os.kill(_os.getpid(), _signal.SIGTERM)).start()
+    return {"ok": True}
 
 
 @app.get("/")
@@ -176,13 +214,42 @@ async def index():
     return FileResponse(config.STATIC_DIR / "index.html")
 
 
-@app.get("/api/settings")
-async def get_settings():
+def _web_host() -> str:
+    return db.get_setting("web_host", config.LISTEN_HOST)
+
+
+def _settings_payload() -> dict:
     return {
         "auto_switch": auto_switch_enabled(),
         "core_wanted": db.get_setting("core_wanted", "0") == "1",
         "tun_wanted": db.get_setting("tun_wanted", "0") == "1",
+        "web_host": _web_host(),
+        "lan_access": _web_host() not in ("127.0.0.1", "localhost", "::1"),
+        "password_required": bool(config.PASSWORD),
     }
+
+
+@app.get("/api/settings")
+async def get_settings():
+    return _settings_payload()
+
+
+@app.post("/api/settings/lan")
+async def set_lan_access(body: LanIn):
+    password = (body.password or "").strip()
+    if body.enabled and not (config.PASSWORD or password):
+        raise HTTPException(400, "Для доступа из локальной сети задайте пароль панели")
+    if password and len(password) < 4:
+        raise HTTPException(400, "Пароль должен быть не короче 4 символов")
+    updates: dict = {"proxyhub_web_host": "0.0.0.0" if body.enabled else "127.0.0.1"}
+    if password:
+        updates["proxyhub_password"] = password
+    config.save_config(updates)
+    db.set_setting("web_host", "0.0.0.0" if body.enabled else "127.0.0.1")
+    if password:
+        config.PASSWORD = password
+    db.add_event("info", f"доступ из локальной сети: {'включён' if body.enabled else 'выключен'} (требуется перезапуск панели)")
+    return {"ok": True, "restart_required": True, **_settings_payload()}
 
 
 @app.post("/api/settings")
@@ -190,11 +257,95 @@ async def set_settings(body: SettingsIn):
     if body.auto_switch is not None:
         db.set_setting("auto_switch", "1" if body.auto_switch else "0")
         db.add_event("info", f"автопереключение узлов: {'вкл' if body.auto_switch else 'выкл'}")
-    return {
-        "auto_switch": auto_switch_enabled(),
-        "core_wanted": db.get_setting("core_wanted", "0") == "1",
-        "tun_wanted": db.get_setting("tun_wanted", "0") == "1",
-    }
+    return _settings_payload()
+
+
+@app.get("/api/install/status")
+async def install_status():
+    data = installation.integrity()
+    data["busy"] = _install_state["busy"]
+    data["progress"] = _install_state["progress"]
+    data["message"] = _install_state["message"]
+    data["error"] = _install_state["error"]
+    return data
+
+
+_install_state: dict = {"busy": False, "progress": None, "message": "", "error": ""}
+
+
+class CoresIn(BaseModel):
+    directory: str | None = None
+
+
+async def _run_core_install(directory: str | None = None) -> None:
+    _install_state.update({"busy": True, "progress": None, "message": "Скачиваем ядра…", "error": ""})
+
+    def progress(done: int, total: int | None) -> None:
+        _install_state["progress"] = {"done": done, "total": total}
+
+    try:
+        if directory:
+            copied = await asyncio.to_thread(bootstrap.install_from_dir, directory)
+            _install_state["message"] = "Скопированы файлы: " + ", ".join(copied) if copied else "Файлы ядер не найдены"
+        else:
+            await asyncio.to_thread(bootstrap.install_cores, progress=progress)
+            _install_state["message"] = "Ядра готовы"
+        if not bootstrap.cores_ready() and not directory:
+            _install_state["error"] = "После загрузки ядра не прошли проверку"
+        db.add_event("info", f"установка ядер: {_install_state['message']}")
+    except Exception as exc:
+        _install_state["error"] = str(exc)
+        _install_state["message"] = "Не удалось установить ядра"
+        db.add_event("error", f"установка ядер: {exc}")
+    finally:
+        _install_state["busy"] = False
+        _install_state["progress"] = None
+
+
+@app.post("/api/install/cores/install")
+async def install_cores(directory: str | None = None):
+    directory = directory.strip() if directory else None
+    if config.DEMO:
+        raise HTTPException(400, "Демо-режим не скачивает ядра")
+    if _install_state["busy"]:
+        raise HTTPException(409, "Установка уже идёт")
+    asyncio.create_task(_run_core_install(directory))
+    return {"ok": True, "started": True}
+
+
+@app.post("/api/install/cores/copy")
+async def install_cores_from_dir(body: CoresIn):
+    return await _install_cores_sync(body.directory)
+
+
+async def _install_cores_sync(directory: str | None):
+    if not directory:
+        raise HTTPException(400, "Укажите каталог с файлами ядер")
+    if _install_state["busy"]:
+        raise HTTPException(409, "Установка уже идёт")
+    await _run_core_install(directory)
+    if _install_state["error"]:
+        raise HTTPException(400, _install_state["error"])
+    return {"ok": True, "message": _install_state["message"]}
+
+
+@app.post("/api/install/tun")
+async def install_tun():
+    if config.DEMO:
+        raise HTTPException(400, "Демо-режим не настраивает TUN")
+    result = await asyncio.to_thread(installation.setup_tun)
+    if not result.get("ok"):
+        raise HTTPException(400, result.get("error") or result.get("message") or "Не удалось настроить TUN")
+    tun._status_cache["ts"] = 0.0
+    return result
+
+
+@app.post("/api/install/shortcuts")
+async def install_shortcuts():
+    result = await asyncio.to_thread(installation.setup_shortcuts)
+    if not result.get("ok"):
+        raise HTTPException(400, result.get("error") or "Не удалось создать ярлык")
+    return result
 
 
 @app.get("/api/subs")

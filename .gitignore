@@ -3,3 +3,7 @@ data/
 bin/
 __pycache__/
 *.pyc
+build/
+dist/
+*.egg-info/
+config/

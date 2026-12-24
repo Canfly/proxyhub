@@ -1,22 +1,22 @@
 import asyncio
 import re
 import shutil
+import socket
 
 from . import config, db, pac
 
 
 class Discovery:
-    """Объявляет ProxyHub в LAN через Avahi/mDNS (Bonjour).
+    """Объявляет ProxyHub в LAN через mDNS (zeroconf), с откатом на avahi-publish.
 
     Публикует:
       - A-запись proxyhub.local -> LAN-IP этой машины;
       - DNS-SD сервис ProxyHub (_http._tcp, порт панели) с TXT:
         path (PAC), wpad (/wpad.dat), http/socks порты прокси.
 
-    Если при старте панели сеть/Avahi ещё не готовы (типично после
-    перезагрузки), публикация повторяется в фоне каждые 5 секунд.
-    Если объявление уже сделано другим процессом (например, avahi-publish
-    из скрипта), панель его подхватывает и не дублирует.
+    Если при старте панели сеть ещё не готова (типично после перезагрузки),
+    публикация повторяется в фоне каждые 5 секунд. Ошибка публикации не
+    влияет на работу панели.
     """
 
     HOST = "proxyhub.local"
@@ -28,9 +28,14 @@ class Discovery:
         self.task: asyncio.Task | None = None
         self.ip: str | None = None
         self.external = False
+        self.zc = None
+        self.zc_ip: str | None = None
+        self.zc_enabled = False
 
     @property
     def own_active(self) -> bool:
+        if self.zc is not None and self.zc_ip is not None:
+            return True
         return bool(self.procs) and all(p.returncode is None for p in self.procs)
 
     @property
@@ -43,6 +48,7 @@ class Discovery:
             "host": self.HOST,
             "service": self.SERVICE,
             "type": self.SERVICE_TYPE,
+            "backend": "zeroconf" if self.zc is not None else ("avahi" if self.procs else ("external" if self.external else None)),
         }
 
     async def start(self) -> None:
@@ -60,7 +66,20 @@ class Discovery:
                 pass
             self.task = None
         await self._stop_procs()
+        await self._stop_zeroconf()
         self.external = False
+
+    async def _stop_zeroconf(self) -> None:
+        zc, self.zc, self.zc_ip = self.zc, None, None
+        if zc is not None:
+            try:
+                await asyncio.to_thread(zc.unregister_all_services)
+            except Exception:
+                pass
+            try:
+                await asyncio.to_thread(zc.close)
+            except Exception:
+                pass
 
     async def _stop_procs(self) -> None:
         procs, self.procs = self.procs, []
@@ -85,12 +104,40 @@ class Discovery:
                 db.add_event("warn", f"mDNS: {exc}")
             await asyncio.sleep(5)
 
+    def _zeroconf_publish(self, ip: str) -> None:
+        """Опубликовать записи через библиотеку zeroconf (потокобезопасно)."""
+        from zeroconf import ServiceInfo, Zeroconf
+        # предыдущий экземпляр (если был) уже закрыт в _ensure через asyncio.to_thread
+        zc = Zeroconf(interfaces=[ip])
+        info = ServiceInfo(
+            f"{self.SERVICE_TYPE}.local.",
+            f"{self.SERVICE}.{self.SERVICE_TYPE}.local.",
+            addresses=[socket.inet_aton(ip)],
+            port=config.WEB_PORT,
+            properties={
+                "path": "/pac?mode=all",
+                "wpad": "/wpad.dat",
+                "http": str(config.HTTP_PORT),
+                "socks": str(config.SOCKS_PORT),
+            },
+            server=self.HOST + ".",
+        )
+        zc.register_service(info)
+        self.zc = zc
+        self.zc_ip = ip
+
     async def _ensure(self) -> None:
         ip = pac.lan_ip()
+        if not ip or ip.startswith("127.") or ip == config.LISTEN_HOST:
+            return
+        if self.zc is not None:
+            if self.zc_ip != ip:
+                await self._stop_zeroconf()
+                self.zc_enabled = False
+            else:
+                return
         if self.own_active and self.ip == ip:
             self.external = False
-            return
-        if not ip or ip.startswith("127."):
             return
         if await self._external_ok(ip):
             if not self.external:
@@ -99,6 +146,21 @@ class Discovery:
             return
         self.external = False
 
+        # 1) переносимый вариант — zeroconf (нет внешних бинарников)
+        if not self.zc_enabled:
+            try:
+                await asyncio.to_thread(self._zeroconf_publish, ip)
+                self.zc_enabled = True
+                db.add_event(
+                    "info",
+                    f"mDNS: объявлен {self.HOST} ({ip}) и сервис {self.SERVICE} на порту {config.WEB_PORT}",
+                )
+                return
+            except Exception:
+                await self._stop_zeroconf()
+                self.zc_enabled = False
+
+        # 2) откат на avahi-publish, если он установлен
         binary = shutil.which("avahi-publish")
         if not binary:
             return

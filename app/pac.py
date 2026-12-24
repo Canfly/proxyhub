@@ -37,51 +37,9 @@ def _is_skipped(name: str) -> bool:
 
 
 def _lan_ip() -> str | None:
-    """Найти LAN-IP машины: сначала по /proc/net/route (не требует root),
-    затем fallback через UDP-сокет, игнорируя TUN/loopback."""
-    try:
-        with open("/proc/net/route", encoding="utf-8") as f:
-            lines = f.read().splitlines()[1:]
-        for line in lines:
-            parts = line.split()
-            if len(parts) < 2:
-                continue
-            iface, dest, gateway, flags = parts[0], parts[1], parts[2], parts[3]
-            if int(flags, 16) & 0x1 == 0:  # RTF_UP
-                continue
-            if dest != "00000000":  # default route
-                continue
-            if _is_skipped(iface):
-                continue
-            ip = _iface_ipv4(iface)
-            if ip:
-                return ip
-    except (OSError, ValueError):
-        pass
-    try:
-        for fam, _, _, _, addr in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = addr[0]
-            if ip and not ip.startswith("127."):
-                return ip
-    except OSError:
-        pass
-    return None
-
-
-def _iface_ipv4(iface: str) -> str | None:
-    """IPv4 адрес интерфейса через ioctl SIOCGIFADDR (без root)."""
-    import fcntl
-    import struct
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            packed = struct.pack("256s", iface[:15].encode())
-            res = fcntl.ioctl(s.fileno(), 0x8915, packed)  # SIOCGIFADDR
-            return socket.inet_ntoa(res[20:24])
-        finally:
-            s.close()
-    except OSError:
-        return None
+    """Найти LAN-IP машины (Linux и Windows)."""
+    from .platform import net
+    return net.lan_ipv4()
 
 
 def lan_ip() -> str:

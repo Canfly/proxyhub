@@ -661,3 +661,134 @@ window.addEventListener("resize", () => {
   if (tab === "overview") chart.resize();
   if (tab === "services") services.resize();
 });
+
+// --- подготовка приложения (ядра, TUN, ярлык) и локальная сеть ---
+const setupState = { busy: false, timer: null, lastKey: "" };
+
+function renderSetup(st) {
+  const banner = $("#setup-banner");
+  if (!banner) return;
+  const settings = lastSettings || {};
+  const needsCores = !st.demo && !st.cores_ready;
+  const needsTun = !st.demo && st.cores_ready && !st.tun_installed;
+  const show = st.error || st.busy || needsCores || needsTun;
+  banner.classList.toggle("hidden", !show);
+  banner.classList.toggle("error", Boolean(st.error));
+  $("#setup-cores").classList.toggle("hidden", st.busy || !needsCores);
+  $("#setup-retry").classList.toggle("hidden", !st.error || st.busy);
+  $("#setup-tun-btn").classList.toggle("hidden", !needsTun || st.busy);
+  $("#setup-shortcut-btn").classList.toggle("hidden", Boolean(st.demo) || !st.desktop_supported);
+  $("#setup-progress").classList.toggle("hidden", !st.busy || !st.progress);
+  if (st.busy && st.progress && st.progress.total) {
+    $("#setup-bar").style.width = Math.min(100, Math.round(st.progress.done * 100 / st.progress.total)) + "%";
+  }
+  let text = st.message || (needsCores ? "Скачайте ядра Xray и sing-box — после этого можно подключить подписку и включить прокси." : "Всё готово.");
+  if (needsTun && !st.busy) text += " При желании настройте TUN, чтобы пускать через прокси весь трафик компьютера.";
+  if (st.error) text += " " + st.error;
+  $("#setup-status").textContent = text;
+  if (settings.web_host === "0.0.0.0") $("#setup-hint").textContent = "• доступ из локальной сети включён";
+}
+
+async function refreshSetup() {
+  let st;
+  try { st = await getJSON("/api/install/status"); }
+  catch { return; }
+  renderSetup(st);
+  const key = [st.cores_ready, st.tun_installed, st.busy, st.error].join("|");
+  if (setupState.lastKey && setupState.lastKey !== key && !st.busy && !st.error && st.cores_ready) {
+    toast(st.tun_installed ? "TUN настроен" : "Ядра установлены", "success");
+  }
+  setupState.lastKey = key;
+  if (st.busy) {
+    if (!setupState.timer) setupState.timer = setInterval(refreshSetup, 700);
+  } else if (setupState.timer) {
+    clearInterval(setupState.timer);
+    setupState.timer = null;
+    tick(true);
+  }
+}
+
+async function startCores(directory = null) {
+  try {
+    await postJSON("/api/install/cores/install" + (directory ? "?directory=" + encodeURIComponent(directory) : ""), {});
+    refreshSetup();
+  } catch (e) {
+    toast(e.message, "error");
+  }
+}
+
+$("#setup-cores").onclick = () => startCores();
+$("#setup-retry").onclick = () => startCores();
+$("#setup-copy").onclick = async () => {
+  const dir = ($("#setup-dir").value || "").trim();
+  if (!dir) { toast("Укажите каталог с файлами ядер", "warn"); return; }
+  try {
+    const r = await postJSON("/api/install/cores/copy", { directory: dir });
+    toast(r.message || "Готово", "success");
+    refreshSetup();
+  } catch (e) { toast(e.message, "error"); }
+};
+
+async function installTun() {
+  const btn = $("#settings-tun-install");
+  btn.disabled = true;
+  toast("Запрашиваем права администратора…", "info");
+  try {
+    const r = await postJSON("/api/install/tun", {});
+    toast(r.message || "TUN настроен", "success");
+  } catch (e) {
+    toast(e.message, "error");
+  }
+  btn.disabled = false;
+  refreshSetup();
+  tick(true);
+}
+$("#setup-tun-btn").onclick = installTun;
+$("#settings-tun-install").onclick = installTun;
+
+async function createShortcut() {
+  try {
+    const r = await postJSON("/api/install/shortcuts", {});
+    toast("Ярлык создан: " + (r.paths || []).join(", "), "success");
+  } catch (e) { toast(e.message, "error"); }
+}
+$("#settings-shortcut").onclick = createShortcut;
+$("#setup-shortcut-btn").onclick = createShortcut;
+
+let lastSettings = null;
+async function refreshSettings() {
+  let st;
+  try { st = await getJSON("/api/settings"); } catch { return; }
+  lastSettings = st;
+  const lan = $("#settings-lan");
+  if (lan) {
+    lan.checked = Boolean(st.lan_access);
+    $("#settings-lan-password").classList.toggle("hidden", !lan.checked && !st.password_required);
+  }
+}
+$("#settings-lan").addEventListener("change", () => {
+  $("#settings-lan-password").classList.toggle("hidden", !$("#settings-lan").checked && !lastSettings?.password_required);
+});
+async function saveLan(enabled, password) {
+  try {
+    const r = await postJSON("/api/settings/lan", { enabled, password: password || null });
+    $("#settings-lan-password").value = "";
+    toast(enabled ? "Доступ из сети включён. Перезапустите ProxyHub, чтобы применить." : "Доступ из сети выключен. Перезапустите ProxyHub, чтобы применить.", "success");
+    lastSettings = r;
+    if (r.password_required && password) { setPassword(password); tick(true); }
+  } catch (e) { toast(e.message, "error"); }
+}
+$("#settings-lan-save").onclick = () => {
+  const enabled = $("#settings-lan").checked;
+  const password = ($("#settings-lan-password").value || "").trim();
+  if (enabled && !password && !lastSettings?.password_required) {
+    toast("Задайте пароль панели для доступа из сети", "warn");
+    return;
+  }
+  saveLan(enabled, password);
+};
+
+setInterval(() => { if (tab === "settings") { refreshSettings(); refreshSetup(); } }, 4000);
+setInterval(refreshSetup, 15000);
+refreshSetup();
+refreshSettings();

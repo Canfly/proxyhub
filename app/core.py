@@ -3,10 +3,10 @@ import json
 import os
 import re
 import shutil
-import signal
 from pathlib import Path
 
 from . import config, db
+from .platform import proc as platform_proc
 
 _NOISY_LOG = (
     "transport/internet/websocket: failed to dial",
@@ -103,23 +103,11 @@ def build_config(nodes: list[dict], selected: str | None = None) -> dict:
 
 
 def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+    return platform_proc.pid_alive(pid)
 
 
 def _is_our_core(pid: int) -> bool:
-    if not _pid_alive(pid):
-        return False
-    try:
-        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-    except OSError:
-        return False
-    return "xray" in cmd and str(config.CORE_CONFIG) in cmd
+    return platform_proc.is_our_core(pid, config.CORE_CONFIG, "xray")
 
 
 def _level(line: str) -> str:
@@ -292,13 +280,11 @@ class Core:
         binary = self._binary()
         try:
             with config.CORE_LOG.open("ab") as logf:
-                proc = await asyncio.create_subprocess_exec(
-                    binary, "run", "-c", str(config.CORE_CONFIG),
-                    stdin=asyncio.subprocess.DEVNULL,
+                proc = await platform_proc.spawn_detached(
+                    [binary, "run", "-c", str(config.CORE_CONFIG)],
                     stdout=logf,
                     stderr=asyncio.subprocess.STDOUT,
                     env=env,
-                    start_new_session=True,
                 )
         except FileNotFoundError:
             db.add_event("error", f"ядро не найдено: {binary}")
@@ -333,7 +319,7 @@ class Core:
             self.waiter.cancel()
             self.waiter = None
         if self.proc and self.proc.returncode is None:
-            self.proc.terminate()
+            await platform_proc.terminate_pid(self.proc.pid)
             try:
                 await asyncio.wait_for(self.proc.wait(), timeout=5)
             except asyncio.TimeoutError:
@@ -342,16 +328,7 @@ class Core:
         if self.adopted_pid:
             pid = self.adopted_pid
             self.adopted_pid = None
-            try:
-                os.kill(pid, signal.SIGTERM)
-                for _ in range(50):
-                    if not _pid_alive(pid):
-                        break
-                    await asyncio.sleep(0.1)
-                else:
-                    os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            await platform_proc.terminate_pid(pid)
         self.proc = None
         if self.reader:
             self.reader.cancel()

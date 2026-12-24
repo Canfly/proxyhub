@@ -185,52 +185,51 @@ async def _tail_log() -> None:
         raise
 
 
-def _systemctl() -> str:
-    return shutil.which("systemctl") or "/usr/bin/systemctl"
-
-
-def is_installed() -> bool:
-    return os.path.exists(config.TUN_UNIT_PATH) and os.path.exists(config.SINGBOX_BIN)
-
-
-async def _run(cmd: list[str], timeout: float = 10.0) -> tuple[int, str, str]:
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        return (
-            proc.returncode if proc.returncode is not None else 1,
-            out.decode("utf-8", "replace").strip(),
-            err.decode("utf-8", "replace").strip(),
-        )
-    except FileNotFoundError:
-        return 127, "", f"команда не найдена: {cmd[0]}"
-    except asyncio.TimeoutError:
-        return 124, "", "таймаут команды"
-
-
-async def _is_active() -> bool:
-    rc, out, _ = await _run([_systemctl(), "is-active", config.TUN_SERVICE], timeout=5)
-    return rc == 0 and out == "active"
-
-
 async def _command(action: str) -> tuple[int, str, str]:
-    return await _run(
-        ["sudo", "-n", _systemctl(), action, config.TUN_SERVICE],
-        timeout=15,
-    )
+    return await _backend()._command(action)
 
 
 def _explain_error(rc: int, err: str) -> str:
-    low = err.lower()
-    if "password is required" in low or "not allowed" in low or "terminal is required" in low or "a password is required" in low:
-        return "нет прав на управление TUN: выполните один раз `sudo bash scripts/setup-tun.sh`"
-    if "not found" in low or "not loaded" in low or "could not be found" in low:
-        return "TUN-сервис не установлен: выполните один раз `sudo bash scripts/setup-tun.sh`"
-    return err or f"systemctl завершился с кодом {rc}"
+    return _backend()._explain_error(rc, err)
+
+
+def _backend():
+    if os.name == "nt":
+        from . import tun_windows
+        return tun_windows
+    from . import tun_linux
+    return tun_linux
+
+
+def is_installed() -> bool:
+    return _backend().is_installed()
+
+
+async def _is_active() -> bool:
+    return await _backend().is_active()
+
+
+def setup_hint() -> str:
+    if os.name == "nt":
+        return "Настройте TUN кнопкой в настройках панели (нужны права администратора)."
+    return "Выполните один раз: `sudo proxyhub setup-tun` (или кнопкой в настройках панели)."
+
+
+def install(as_root: bool = False) -> tuple[bool, str]:
+    """Установить системную часть TUN. На Windows вызывается с правами администратора."""
+    if os.name == "nt":
+        from . import tun_windows
+        return tun_windows.install_admin()
+    from . import tun_linux
+    return tun_linux.install(as_root=as_root)
+
+
+def uninstall() -> list[str]:
+    if os.name == "nt":
+        from . import tun_windows
+        return tun_windows.uninstall_admin()
+    from . import tun_linux
+    return tun_linux.uninstall()
 
 
 _status_cache: dict[str, object] = {"ts": 0.0, "value": None}
@@ -262,13 +261,14 @@ async def start() -> dict:
         db.set_setting("tun_wanted", "1")
         return await status()
     if not is_installed():
-        raise RuntimeError(
-            "TUN-режим не настроен: выполните один раз `sudo bash scripts/setup-tun.sh`"
-        )
-    write_config()
-    rc, out, err = await _command("restart")
-    if rc != 0:
-        raise RuntimeError(_explain_error(rc, err))
+        raise RuntimeError("TUN-режим не настроен: " + setup_hint())
+    if os.name == "nt":
+        await _backend().start()
+    else:
+        write_config()
+        rc, out, err = await _command("restart")
+        if rc != 0:
+            raise RuntimeError(_explain_error(rc, err))
     db.set_setting("tun_wanted", "1")
     db.add_event("info", "TUN включён")
     _status_cache["ts"] = 0.0
@@ -286,11 +286,14 @@ async def stop(quiet: bool = False) -> dict:
         return await status(force=True)
     if not await _is_active():
         return await status(force=True)
-    rc, out, err = await _command("stop")
-    if rc != 0:
-        if quiet:
-            return await status(force=True)
-        raise RuntimeError(_explain_error(rc, err))
+    if os.name == "nt":
+        await _backend().stop()
+    else:
+        rc, out, err = await _command("stop")
+        if rc != 0:
+            if quiet:
+                return await status(force=True)
+            raise RuntimeError(_explain_error(rc, err))
     db.add_event("info", "TUN выключен")
     _status_cache["ts"] = 0.0
     return await status(force=True)

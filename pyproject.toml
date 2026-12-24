@@ -1,12 +1,15 @@
 [project]
 name = "proxyhub"
-version = "0.1.0"
+version = "0.2.0"
 description = "Локальный клиент и панель для прокси-подписок (Xray-core + TUN через sing-box)"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "httpx[socks]>=0.28",
+    "platformdirs>=4.16.0",
+    "psutil>=7.2.2",
+    "zeroconf>=0.154.1",
 ]
 
 [tool.uv]

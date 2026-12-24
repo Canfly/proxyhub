@@ -2,9 +2,9 @@
 
 ## Project Structure & Module Organization
 
-- `app/main.py` defines the FastAPI routes, application lifecycle, and background tasks. `app/config.py` owns environment settings and paths; `app/db.py` handles SQLite persistence.
+- `app/main.py` defines the FastAPI routes, application lifecycle, and background tasks. `app/config.py` owns environment settings and paths; `app/db.py` handles SQLite persistence. `app/cli.py` is the single entry point, `app/bootstrap.py` downloads/verifies cores, `app/installation.py` handles TUN/shortcuts/diagnostics, `app/platform/` holds OS-specific process, network, security and shell helpers, and `app/tun_linux.py` / `app/tun_windows.py` are the TUN backends.
 - `app/subscriptions.py` parses subscriptions, `app/core.py` manages Xray, and `app/collector.py` collects metrics. `app/tun.py`, `app/pac.py`, and `app/discovery.py` handle TUN, PAC/WPAD, and mDNS respectively.
-- `static/` contains the browser UI and icon, `docs/` holds screenshots, `scripts/` contains Linux launch and setup scripts, and `tests/` contains the unit suite.
+- `static/` contains the browser UI and icon, `docs/` holds screenshots, `scripts/` contains thin Linux dev wrappers, `packaging/` holds the core manifest (`versions.json`), PyInstaller spec and installers, and `tests/` contains the unit suite.
 
 ## Build, Test, and Development Commands
 
@@ -12,7 +12,8 @@ Run these from the repository root. Use Python 3.11 or newer; the frontend has n
 
 - `uv sync` installs dependencies into `.venv` using `uv.lock`.
 - `PROXYHUB_DEMO=1 uv run uvicorn app.main:app --host 127.0.0.1 --port 8090` runs the panel locally with synthetic data and no proxy core.
-- `PROXYHUB_WEB_HOST=127.0.0.1 ./scripts/run.sh` starts the regular panel on loopback. Without the host override, the launcher listens on all interfaces.
+- `uv run python -m app.cli run --no-open` starts the regular panel on loopback. `--host 0.0.0.0` (or `PROXYHUB_WEB_HOST=0.0.0.0`) opens it to LAN and requires a panel password.
+- `uv run python -m app.cli install` / `install-cores` / `doctor` / `stop` / `setup-tun` manage cores (downloaded from `packaging/versions.json` with SHA-256), TUN and diagnostics; the same CLI runs frozen builds (`ProxyHub/proxyhub`).
 - `uv run unittest discover -s tests -v` runs the full test suite.
 
 ## Coding Style & Naming Conventions

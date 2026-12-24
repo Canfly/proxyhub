@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            artifact: ProxyHub-linux-x86_64.tar.gz
+          - os: windows-latest
+            artifact: ProxyHub-windows-x64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Зависимости
+        run: uv sync
+      - name: Тесты
+        run: uv run python -m unittest discover -s tests -v
+      - name: PyInstaller
+        run: uv run --with pyinstaller pyinstaller packaging/proxyhub.spec --noconfirm --distpath dist --workpath build --clean
+      - name: Собрать архив (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cp packaging/linux/install.sh packaging/linux/uninstall.sh dist/ProxyHub/
+          cp LICENSE THIRD_PARTY_NOTICES.md dist/ProxyHub/
+          tar -czf "${{ matrix.artifact }}" -C dist ProxyHub
+          sha256sum "${{ matrix.artifact }}" > "${{ matrix.artifact }}.sha256"
+      - name: Установщик Windows (Inno Setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe не найден" }
+          & $iscc /DMyAppVersion="${{ github.ref_name }}" packaging\windows\proxyhub.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup завершился с кодом $LASTEXITCODE" }
+          $setup = Get-ChildItem packaging\windows\Output\ProxyHub-Setup-*.exe | Select-Object -First 1
+          Copy-Item $setup.FullName .\ProxyHub-Setup-windows-x64.exe
+          (Get-FileHash ProxyHub-Setup-windows-x64.exe -Algorithm SHA256).Hash.ToLower() | Set-Content ProxyHub-Setup-windows-x64.exe.sha256
+      - name: Собрать архив (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist\ProxyHub\
+          Compress-Archive -Path dist\ProxyHub -DestinationPath "${{ matrix.artifact }}"
+          (Get-FileHash "${{ matrix.artifact }}" -Algorithm SHA256).Hash.ToLower() | Set-Content "${{ matrix.artifact }}.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.artifact }}
+            ${{ matrix.artifact }}.sha256
+            ProxyHub-Setup-windows-x64.exe
+            ProxyHub-Setup-windows-x64.exe.sha256
+          if-no-files-found: ignore
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Черновик релиза
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${{ github.ref_name }}" >/dev/null 2>&1 || gh release create "${{ github.ref_name }}" --title "ProxyHub ${{ github.ref_name }}" --draft --generate-notes
+          gh release upload "${{ github.ref_name }}" artifacts/* --clobber

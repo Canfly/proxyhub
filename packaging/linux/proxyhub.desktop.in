@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=ProxyHub
+Comment=Локальный прокси-клиент и панель управления
+Exec=@DEST@/ProxyHub run --stop-on-close
+Icon=@DEST@/static/icon.svg
+Terminal=false
+Categories=Network;
+StartupWMClass=ProxyHub
