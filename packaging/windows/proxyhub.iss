@@ -1,6 +1,6 @@
 ; Inno Setup: установщик ProxyHub для Windows (собирается в CI: iscc packaging\windows\proxyhub.iss)
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.0"
+  #define MyAppVersion "0.3.0"
 #endif
 [Setup]
 AppId={{B7C0B7B2-5A61-4C55-9D7F-4D2B4C7B9C11}

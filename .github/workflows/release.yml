@@ -66,9 +66,66 @@ jobs:
             ProxyHub-Setup-windows-x64.exe.sha256
           if-no-files-found: ignore
 
+  android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Компоненты Android SDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
+      - name: libbox (sing-box для Android)
+        run: bash scripts/fetch-libbox.sh
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Сборка APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > release.keystore
+            export ANDROID_KEYSTORE_PATH="$PWD/release.keystore"
+          fi
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            ./gradlew :app:assembleRelease --no-daemon
+          fi
+      - name: Подготовить APK
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist-android
+          OUT=android/app/build/outputs/apk
+          SRC=debug
+          if [ -f "$OUT/release/app-arm64-v8a-release.apk" ]; then SRC=release; fi
+          if [ -f "$OUT/$SRC/app-arm64-v8a-$SRC.apk" ]; then
+            cp "$OUT/$SRC/app-arm64-v8a-$SRC.apk" "dist-android/ProxyHub-Android-${VERSION}-arm64-v8a.apk"
+          fi
+          if [ -f "$OUT/$SRC/app-universal-$SRC.apk" ]; then
+            cp "$OUT/$SRC/app-universal-$SRC.apk" "dist-android/ProxyHub-Android-${VERSION}-universal.apk"
+          fi
+          if [ "$SRC" = "release" ] && [ -f "$OUT/debug/app-universal-debug.apk" ]; then
+            cp "$OUT/debug/app-universal-debug.apk" "dist-android/ProxyHub-Android-${VERSION}-debug.apk"
+          fi
+          cd dist-android
+          sha256sum *.apk > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProxyHub-Android
+          path: dist-android/*
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

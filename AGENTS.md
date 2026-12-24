@@ -4,7 +4,7 @@
 
 - `app/main.py` defines the FastAPI routes, application lifecycle, and background tasks. `app/config.py` owns environment settings and paths; `app/db.py` handles SQLite persistence. `app/cli.py` is the single entry point, `app/bootstrap.py` downloads/verifies cores, `app/installation.py` handles TUN/shortcuts/diagnostics, `app/platform/` holds OS-specific process, network, security and shell helpers, and `app/tun_linux.py` / `app/tun_windows.py` are the TUN backends.
 - `app/subscriptions.py` parses subscriptions, `app/core.py` manages Xray, and `app/collector.py` collects metrics. `app/tun.py`, `app/pac.py`, and `app/discovery.py` handle TUN, PAC/WPAD, and mDNS respectively.
-- `static/` contains the browser UI and icon, `docs/` holds screenshots, `scripts/` contains thin Linux dev wrappers, `packaging/` holds the core manifest (`versions.json`), PyInstaller spec and installers, and `tests/` contains the unit suite.
+- `static/` contains the browser UI and icon, `docs/` holds screenshots and `docs/android.md`, `scripts/` contains thin Linux dev wrappers and `fetch-libbox.sh`, `packaging/` holds the core manifests (`versions.json`, `android-versions.json`), PyInstaller spec, installers and the Inno Setup script, `android/` is the native Android VPN client (Kotlin + Compose + libbox), and `tests/` contains the desktop unit suite.
 
 ## Build, Test, and Development Commands
 
@@ -14,7 +14,9 @@ Run these from the repository root. Use Python 3.11 or newer; the frontend has n
 - `PROXYHUB_DEMO=1 uv run uvicorn app.main:app --host 127.0.0.1 --port 8090` runs the panel locally with synthetic data and no proxy core.
 - `uv run python -m app.cli run --no-open` starts the regular panel on loopback. `--host 0.0.0.0` (or `PROXYHUB_WEB_HOST=0.0.0.0`) opens it to LAN and requires a panel password.
 - `uv run python -m app.cli install` / `install-cores` / `doctor` / `stop` / `setup-tun` manage cores (downloaded from `packaging/versions.json` with SHA-256), TUN and diagnostics; the same CLI runs frozen builds (`ProxyHub/proxyhub`).
-- `uv run unittest discover -s tests -v` runs the full test suite.
+- `uv run unittest discover -s tests -v` runs the full desktop test suite.
+- `./scripts/fetch-libbox.sh` downloads the pinned libbox AAR for Android (into `android/app/libs/`, git-ignored).
+- `cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon` runs Android unit tests and builds debug APKs (requires JDK 17 and Android SDK with platform 35 / build-tools 35.0.0).
 
 ## Coding Style & Naming Conventions
 

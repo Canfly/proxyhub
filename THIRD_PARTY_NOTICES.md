@@ -14,3 +14,12 @@ Python-зависимости (FastAPI, uvicorn, httpx, platformdirs, psutil, ze
 соответствующих пакетах PyPI.
 
 Сам ProxyHub распространяется под лицензией MIT (см. `LICENSE`).
+
+## Android-приложение
+
+Модуль `android/` использует `libbox` (sing-box 1.14.9 для Android, gomobile AAR)
+под лицензией **GPL-3.0**: <https://github.com/singbox-libbox/libbox-android>
+(upstream: <https://github.com/SagerNet/sing-box>). Сам Android-клиент
+распространяется под GPL-3.0 (`android/LICENSE`), исходный код — в этом же
+репозитории. Бинарник `libbox.aar` не хранится в git и скачивается скриптом
+`scripts/fetch-libbox.sh` с проверкой SHA-256 по `packaging/android-versions.json`.

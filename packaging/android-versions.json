@@ -1,0 +1,14 @@
+{
+  "libbox": {
+    "version": "1.14.9",
+    "singbox": "1.14.9",
+    "repo": "https://github.com/singbox-libbox/libbox-android",
+    "upstream": "https://github.com/SagerNet/sing-box",
+    "license": "GPL-3.0",
+    "url": "https://github.com/singbox-libbox/libbox-android/releases/download/1.14.9/libbox.aar",
+    "sha256": "762fc56f5be9664cdd7783ce9296d2452c74d4cb3619f93abf3801f4b091dbac",
+    "dest": "android/app/libs/libbox.aar"
+  },
+  "minSdk": 24,
+  "targetSdk": 35
+}
