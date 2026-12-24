@@ -18,7 +18,7 @@ SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\ProxyHub\proxyhub.exe
 
 [Files]
-Source: "..\dist\ProxyHub\*"; DestDir: "{app}\ProxyHub"; Flags: recursesubdirs ignoreversion
+Source: "..\..\dist\ProxyHub\*"; DestDir: "{app}\ProxyHub"; Flags: recursesubdirs ignoreversion
 
 [Tasks]
 Name: "desktopicon"; Description: "Ярлык на рабочем столе"; Flags: unchecked
