@@ -7,7 +7,7 @@
   <title>ProxyHub</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css?v=setup1">
-  <link rel="stylesheet" href="/static/workspace.css?v=route1">
+  <link rel="stylesheet" href="/static/workspace.css?v=about1">
 </head>
 <body>
   <div class="top-wrap">
@@ -298,7 +298,38 @@
     </section>
     <section id="tab-settings" class="hidden">
       <div class="panel settings-panel"><h2>Восстановление подключения</h2><p class="panel-sub">Авторезерв проверяет текущий узел и при повторных сбоях переключает на проверенный резервный.</p><label class="check"><input type="checkbox" id="settings-auto"> Автопереключение при сбоях</label></div>
-      <div class="panel settings-panel"><h2>Системный режим и локальная сеть</h2><p id="settings-tun"></p><p id="settings-tun-hint" class="hidden"></p><div class="row wrap"><button id="settings-tun-install">Настроить TUN</button></div><p id="settings-auth"></p><div class="lan-controls"><label class="check"><input type="checkbox" id="settings-lan"> Доступ из локальной сети (PAC/WPAD и другие устройства)</label><div class="form-grid"><input id="settings-lan-password" type="password" autocomplete="new-password" placeholder="Пароль панели (обязателен для доступа из LAN)"><button id="settings-lan-save" class="ghost">Применить</button></div><p class="hint" id="settings-lan-hint">По умолчанию панель доступна только на этом компьютере. При включении доступа из сети задайте пароль — прокси-порты 2080/2081 открыты для LAN без пароля, не пробрасывайте их в интернет.</p></div><div class="row wrap"><button id="settings-shortcut" class="ghost">Создать ярлык приложения</button></div><a href="#pac">Адреса для других устройств →</a></div>
+      <div class="panel settings-panel">
+        <h2>О программе</h2>
+        <dl id="about-details"></dl>
+        <label class="check"><input id="updates-auto" type="checkbox" disabled> Проверять обновления автоматически</label>
+        <div class="row wrap">
+          <button id="updates-check" class="ghost">Проверить обновления</button>
+          <a id="updates-release" class="hidden" target="_blank" rel="noopener noreferrer">Открыть выпуск</a>
+        </div>
+        <p id="updates-status" role="status"></p>
+        <p id="updates-notes" class="hint"></p>
+        <p id="about-status" class="hint" role="status"></p>
+        <div class="row wrap">
+          <button id="about-copy" class="ghost" disabled>Скопировать сведения</button>
+          <a href="https://github.com/Canfly/proxyhub" target="_blank" rel="noopener noreferrer">Исходный код</a>
+          <a href="https://github.com/Canfly/proxyhub/releases" target="_blank" rel="noopener noreferrer">История выпусков</a>
+          <a href="https://github.com/Canfly/proxyhub/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Лицензия MIT</a>
+        </div>
+      </div>
+      <div class="panel settings-panel">
+        <h2>Диагностика подключения</h2>
+        <button id="diagnose-connection" class="ghost">Проверить подключение</button>
+        <p id="diagnose-result" role="status"></p>
+      </div>
+      <div class="panel settings-panel">
+        <h2>Прокси для других устройств</h2>
+        <p id="proxy-lan-status" role="status"></p>
+        <div class="row wrap">
+          <button id="proxy-lan-local" class="ghost" disabled>Только этот компьютер</button>
+          <button id="proxy-lan-share" class="ghost" disabled>Разрешить другим устройствам</button>
+        </div>
+      </div>
+      <div class="panel settings-panel"><h2>Системный режим и локальная сеть</h2><p id="settings-tun"></p><p id="settings-tun-hint" class="hidden"></p><div class="row wrap"><button id="settings-tun-install">Настроить TUN</button></div><p id="settings-auth"></p><div class="lan-controls"><label class="check"><input type="checkbox" id="settings-lan"> Управлять панелью из локальной сети</label><div class="form-grid"><input id="settings-lan-password" type="password" autocomplete="new-password" placeholder="Пароль панели (обязателен для доступа из LAN)"><button id="settings-lan-save" class="ghost">Применить</button><button id="settings-lan-cancel" class="ghost hidden">Отменить правки</button></div><p class="hint" id="settings-lan-hint">Для доступа к панели из локальной сети нужен пароль. Изменение адреса панели требует её перезапуска.</p></div><div class="row wrap"><button id="settings-shortcut" class="ghost">Создать ярлык приложения</button></div><a href="#pac">Адреса для других устройств →</a></div>
     </section>
   </main>
 
@@ -312,7 +343,18 @@
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
+  <dialog id="proxy-lan-dialog" aria-labelledby="proxy-lan-title">
+    <form method="dialog">
+      <h2 id="proxy-lan-title">Доступ к прокси после обновления</h2>
+      <p>Выберите, могут ли другие устройства использовать прокси. Для этого доступа пароль панели не используется.</p>
+      <div class="row wrap">
+        <button value="local" autofocus>Только этот компьютер</button>
+        <button value="share" class="ghost">Разрешить другим устройствам</button>
+        <button value="later" class="ghost">Решить позже</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="action-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title"></h2><p id="dialog-message"></p><input id="dialog-password" class="hidden" type="password" autocomplete="current-password" aria-label="Пароль панели"><div class="row"><button type="button" id="dialog-cancel" class="ghost">Отмена</button><button id="dialog-ok" value="ok">Подтвердить</button></div></form></dialog>
-  <script type="module" src="/static/app.js?v=setup1"></script>
+  <script type="module" src="/static/app.js?v=about1"></script>
 </body>
 </html>

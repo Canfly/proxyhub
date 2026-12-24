@@ -3,12 +3,14 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 from . import bootstrap, config
 from .platform import net, proc, shell
 
-PACKAGE_VERSION = "0.3.5"
+with (config.ROOT / "pyproject.toml").open("rb") as metadata:
+    PACKAGE_VERSION = tomllib.load(metadata)["project"]["version"]
 
 
 def _python_cmd() -> list[str]:

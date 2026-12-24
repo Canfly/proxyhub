@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from app import collector, config, core, main, pac, subscriptions, tun
+from app import about, collector, config, core, main, pac, subscriptions, tun, updates
 
 
 class SubscriptionTests(unittest.TestCase):
@@ -126,6 +126,17 @@ class CoreConfigTests(unittest.TestCase):
         self.assertEqual(cfg["log"]["loglevel"], config.XRAY_LOGLEVEL)
         self.assertIn("b", [r.get("outboundTag") for r in cfg["routing"]["rules"]])
         self.assertEqual(len([i for i in cfg["inbounds"] if i["tag"].startswith("probe-")]), 2)
+
+    def test_proxy_listener_is_local_by_default_and_only_public_ports_follow_lan(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), patch.object(config, "LISTEN_HOST", "0.0.0.0"):
+                data = core.build_config([self._node("a")], proxy_lan=enabled)
+                actual = {item["tag"]: item["listen"] for item in data["inbounds"]}
+                proxy_host = "0.0.0.0" if enabled else "127.0.0.1"
+                self.assertEqual(actual, {
+                    "socks-in": proxy_host, "http-in": proxy_host,
+                    "api": "127.0.0.1", "probe-0": "127.0.0.1",
+                })
 
     def test_duplicate_tags_rejected(self):
         with self.assertRaises(ValueError):
@@ -244,7 +255,66 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await asyncio.wait_for(received, 1), (b"\x05\x01\x00\x03", b"www.gstatic.com", 443))
 
 
+class ConnectionDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unreachable_primary_is_checked_against_secondary_without_recording_latency(self):
+        instance = collector.Collector(SimpleNamespace(running=True, pid=44))
+        instance.selected = "test-node"
+        with patch.object(config, "DEMO", False), \
+                patch.object(instance, "_probe", new_callable=AsyncMock, side_effect=[None, 42]) as probe, \
+                patch.object(collector.db, "add_latency") as add_latency:
+            result = await instance.diagnose_route()
+        self.assertEqual(result, {"status": "partial", "primary": None, "secondary": 42})
+        self.assertEqual(probe.await_count, 2)
+        self.assertEqual(probe.await_args_list[0].args, (config.SOCKS_PORT,))
+        self.assertEqual(probe.await_args_list[1].args[0], config.SOCKS_PORT)
+        add_latency.assert_not_called()
+
+
+class InstallationInformationTests(unittest.TestCase):
+    def test_about_excludes_paths_and_version_command_errors(self):
+        about._component_versions.cache_clear()
+        self.addCleanup(about._component_versions.cache_clear)
+        reported = [
+            {"name": "xray", "runs": True, "exists": True, "version": "Xray 26.11.9 (Xray)", "path": "/private/xray"},
+            {"name": "sing-box", "runs": False, "exists": True, "version": "error /private/sing-box"},
+        ]
+        with patch.object(config, "DEMO", False), patch.object(tun, "is_installed", return_value=False), \
+                patch.object(about.bootstrap, "verify_cores", return_value=reported) as verify:
+            data = about.information()
+            self.assertEqual(data["components"]["xray"]["version"], "26.11.9")
+            self.assertEqual(data["components"]["sing-box"], {"status": "unknown", "version": None})
+            self.assertNotIn("/private", json.dumps(data))
+            about.information()
+            verify.assert_called_once()
+
+
+class UpdateCheckTests(unittest.IsolatedAsyncioTestCase):
+    async def test_daily_check_is_persistent_and_manual_check_works_when_disabled(self):
+        values = {}
+        with patch.object(config, "DEMO", False), \
+                patch.object(updates.db, "get_setting", side_effect=lambda key, default="": values.get(key, default)), \
+                patch.object(updates.db, "set_setting", side_effect=values.__setitem__), \
+                patch.object(updates.time, "time", return_value=100_000), \
+                patch.object(updates, "_fetch", new_callable=AsyncMock, return_value={"status": "current"}) as fetch:
+            self.assertEqual((await updates.check())["status"], "current")
+            await updates.check()
+            fetch.assert_awaited_once()
+            values["updates_enabled"] = "0"
+            await updates.check()
+            fetch.assert_awaited_once()
+            await updates.check(manual=True)
+            self.assertEqual(fetch.await_count, 2)
+
+
 class DemoApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_remote_management_requires_password_even_without_configured_password(self):
+        with patch.object(config, "PASSWORD", ""):
+            transport = httpx.ASGITransport(app=main.app, client=("192.0.2.2", 12345))
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                self.assertEqual((await client.get("/api/settings")).status_code, 403)
+                self.assertEqual((await client.get("/api/install/status")).status_code, 403)
+                self.assertEqual((await client.get("/pac")).status_code, 200)
+
     def test_demo_environment_places_all_runtime_files_outside_working_data(self):
         code = """from app import config
 assert not config.DATA_DIR.is_relative_to(config.ROOT / 'data')
@@ -279,7 +349,17 @@ for name in ('DB_PATH', 'CORE_CONFIG', 'CORE_LOG', 'CORE_PID', 'ACCESS_LOG', 'HW
             self.assertEqual((await client.get("/")).status_code, 200)
             self.assertEqual((await client.get("/wpad.dat")).status_code, 200)
             self.assertEqual((await client.get("/api/dashboard")).status_code, 401)
+            self.assertEqual((await client.get("/api/about")).status_code, 401)
             client.headers["X-ProxyHub-Password"] = "test-only"
+
+            with patch.object(about.bootstrap, "verify_cores", side_effect=AssertionError("No version process in demo")), \
+                    patch.object(updates, "_fetch", side_effect=AssertionError("No update traffic in demo")):
+                info = (await client.get("/api/about")).json()
+                check = (await client.post("/api/updates/check", json={"manual": True})).json()
+            self.assertEqual(info["components"]["xray"]["status"], "demo")
+            self.assertEqual(check["status"], "demo")
+            diagnosis = (await client.post("/api/diagnostics/connection")).json()
+            self.assertEqual(diagnosis["route"]["status"], "skipped")
 
             initial = (await client.get("/api/dashboard")).json()
             self.assertFalse(initial["core_running"])

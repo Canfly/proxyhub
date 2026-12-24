@@ -16,6 +16,7 @@ a = Analysis(
     pathex=[str(ROOT)],
     binaries=[],
     datas=[
+        (str(ROOT / "pyproject.toml"), "."),
         (str(ROOT / "static"), "static"),
         (str(ROOT / "packaging" / "versions.json"), "packaging"),
     ],

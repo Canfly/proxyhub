@@ -396,7 +396,7 @@ def cmd_run(args) -> int:
     host = args.host or config.LISTEN_HOST
     mode = "browser" if args.browser else (args.window or "auto")
     if host == "0.0.0.0" and not config.DEMO and not config.PASSWORD:
-        print("Предупреждение: панель доступна из локальной сети без пароля (PROXYHUB_PASSWORD).")
+        print("Для управления панелью из локальной сети задайте PROXYHUB_PASSWORD.")
 
     # Панель уже запущена (тем же пользователем в том же каталоге данных)?
     if _panel_running(host):

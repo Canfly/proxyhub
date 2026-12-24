@@ -25,7 +25,9 @@ class Connection:
         tags = [node["tag"] for node in nodes]
         candidates = (tag, self.collector.selected, db.get_setting("selected_tag", ""), tags[0])
         selected = next(candidate for candidate in candidates if candidate in tags)
-        result = await self.core.start(build_config(nodes, selected))
+        result = await self.core.start(build_config(
+            nodes, selected, proxy_lan=db.get_setting("proxy_lan") == "1",
+        ))
         if not result.get("ok"):
             raise ConnectionError(result.get("error", "Не удалось запустить Xray"))
         self.collector.selected = selected

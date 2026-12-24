@@ -16,7 +16,7 @@ _NOISY_LOG = (
 _LEVEL_RE = re.compile(r"\[(fatal|error|warn(?:ing)?|info|debug)\]", re.I)
 
 
-def build_config(nodes: list[dict], selected: str | None = None) -> dict:
+def build_config(nodes: list[dict], selected: str | None = None, *, proxy_lan: bool = False) -> dict:
     if not nodes:
         raise ValueError("нет узлов")
     tags = [n["tag"] for n in nodes]
@@ -37,12 +37,11 @@ def build_config(nodes: list[dict], selected: str | None = None) -> dict:
     outbounds.append({"tag": "block", "protocol": "blackhole"})
 
     sniffing = {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True}
-    # Прокси слушают на всех интерфейсах (0.0.0.0), чтобы PAC-файл работал
-    # и для других устройств в LAN. API остаётся только на localhost.
+    proxy_listener = "0.0.0.0" if proxy_lan else "127.0.0.1"
     inbounds = [
         {
             "tag": "socks-in",
-            "listen": "0.0.0.0",
+            "listen": proxy_listener,
             "port": config.SOCKS_PORT,
             "protocol": "socks",
             "settings": {"auth": "noauth", "udp": True},
@@ -50,7 +49,7 @@ def build_config(nodes: list[dict], selected: str | None = None) -> dict:
         },
         {
             "tag": "http-in",
-            "listen": "0.0.0.0",
+            "listen": proxy_listener,
             "port": config.HTTP_PORT,
             "protocol": "http",
             "settings": {"allowTransparent": False},
@@ -58,10 +57,10 @@ def build_config(nodes: list[dict], selected: str | None = None) -> dict:
         },
         {
             "tag": "api",
-            "listen": config.LISTEN_HOST,
+            "listen": "127.0.0.1",
             "port": config.API_PORT,
             "protocol": "dokodemo-door",
-            "settings": {"address": config.LISTEN_HOST},
+            "settings": {"address": "127.0.0.1"},
         },
     ]
 
@@ -69,7 +68,7 @@ def build_config(nodes: list[dict], selected: str | None = None) -> dict:
     for i, tag in enumerate(tags):
         inbounds.append({
             "tag": f"probe-{i}",
-            "listen": config.LISTEN_HOST,
+            "listen": "127.0.0.1",
             "port": config.PROBE_BASE + i,
             "protocol": "socks",
             "settings": {"auth": "noauth", "udp": False},

@@ -23,7 +23,8 @@ class Discovery:
     SERVICE = "ProxyHub"
     SERVICE_TYPE = "_http._tcp"
 
-    def __init__(self):
+    def __init__(self, available):
+        self.available = available
         self.procs: list[asyncio.subprocess.Process] = []
         self.task: asyncio.Task | None = None
         self.ip: str | None = None
@@ -127,6 +128,12 @@ class Discovery:
         self.zc_ip = ip
 
     async def _ensure(self) -> None:
+        if not self.available():
+            await self._stop_procs()
+            await self._stop_zeroconf()
+            self.external = False
+            self.zc_enabled = False
+            return
         ip = pac.lan_ip()
         if not ip or ip.startswith("127.") or ip == config.LISTEN_HOST:
             return

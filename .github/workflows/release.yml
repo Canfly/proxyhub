@@ -44,7 +44,8 @@ jobs:
             choco install innosetup --no-progress -y
           }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe не найден" }
-          & $iscc /DMyAppVersion="${{ github.ref_name }}" packaging\windows\proxyhub.iss
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          & $iscc "/DMyAppVersion=$version" packaging\windows\proxyhub.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup завершился с кодом $LASTEXITCODE" }
           $setup = Get-ChildItem packaging\windows\Output\ProxyHub-Setup-*.exe | Select-Object -First 1
           Copy-Item $setup.FullName .\ProxyHub-Setup-windows-x64.exe
@@ -136,6 +137,25 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: Сверить версии релиза
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          expected = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          desktop = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          android = re.search(r'versionName\s*=\s*"([^"]+)"', Path("android/app/build.gradle.kts").read_text())
+          if not android or desktop != expected or android[1] != expected:
+              raise SystemExit(f"Ожидалась версия {expected}. Проверьте pyproject.toml и versionName Android.")
+          PYTHON
+      - name: Сведения о компонентах
+        run: |
+          jq '{xray: .packages.xray.version, "sing-box": .packages.singbox.version}' \
+            packaging/versions.json > artifacts/proxyhub-components.json
       - name: Черновик релиза
         env:
           GH_TOKEN: ${{ github.token }}

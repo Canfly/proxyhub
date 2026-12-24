@@ -3,6 +3,7 @@ import json
 import random
 import time
 from contextlib import asynccontextmanager
+from ipaddress import ip_address
 from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
@@ -11,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import bootstrap, config, db, installation, pac, tun
+from . import about, bootstrap, config, db, installation, pac, tun, updates
 from .collector import Collector, _DEMO_TAGS
 from .connection import Connection, ConnectionError
 from .core import Core
@@ -34,7 +35,12 @@ class SelectIn(BaseModel):
     tag: str
 
 
+class UpdateCheckIn(BaseModel):
+    manual: bool = False
+
+
 class SettingsIn(BaseModel):
+    updates_enabled: bool | None = None
     auto_switch: bool | None = None
 
 
@@ -49,7 +55,9 @@ class LanIn(BaseModel):
 
 core = Core()
 collector = Collector(core)
-discovery = Discovery()
+discovery = Discovery(lambda: (
+    _running_web_host() not in ("127.0.0.1", "localhost", "::1") and _running_proxy_lan() is True
+))
 
 connection = Connection(core, collector)
 supervisor = Supervisor(connection)
@@ -81,10 +89,10 @@ async def _start_core(tag: str | None = None) -> dict:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    existing_installation = config.DB_PATH.is_file()
     db.init()
-    saved_host = db.get_setting("web_host", "")
-    if saved_host:
-        config.LISTEN_HOST = saved_host
+    if not db.get_setting("proxy_lan"):
+        db.set_setting("proxy_lan", "pending" if existing_installation and not config.DEMO else "0")
     if not config.PASSWORD:
         try:
             saved_password = json.loads((config.CONFIG_DIR / "config.json").read_text(encoding="utf-8")).get("proxyhub_password")
@@ -177,10 +185,21 @@ async def cache_middleware(request: Request, call_next):
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
-    if not config.PASSWORD:
-        return await call_next(request)
     path = request.url.path
-    if path == "/" or path.startswith("/static/") or path in ("/pac", "/wpad.dat", "/api/install/status", "/api/shutdown"):
+    if path == "/" or path.startswith("/static/") or path in ("/pac", "/wpad.dat", "/api/shutdown"):
+        return await call_next(request)
+    peer = None
+    if request.client:
+        try:
+            peer = ip_address(request.client.host)
+            peer = getattr(peer, "ipv4_mapped", None) or peer
+        except ValueError:
+            pass
+    if not config.PASSWORD:
+        if peer is not None and not peer.is_loopback:
+            return JSONResponse({"detail": "Задайте пароль панели на компьютере с ProxyHub"}, status_code=403)
+        return await call_next(request)
+    if path == "/api/install/status" and (peer is None or peer.is_loopback):
         return await call_next(request)
     if request.headers.get("x-proxyhub-password") == config.PASSWORD:
         return await call_next(request)
@@ -214,16 +233,42 @@ async def index():
     return FileResponse(config.STATIC_DIR / "index.html")
 
 
+def _running_web_host() -> str:
+    server = getattr(app.state, "server", None)
+    return server.config.host if server is not None else config.LISTEN_HOST
+
+
 def _web_host() -> str:
     return db.get_setting("web_host", config.LISTEN_HOST)
 
 
+def _running_proxy_lan() -> bool | None:
+    if config.DEMO or not core.running:
+        return None
+    try:
+        inbounds = json.loads(config.CORE_CONFIG.read_text(encoding="utf-8"))["inbounds"]
+        listeners = {item["tag"]: item.get("listen") for item in inbounds}
+        return any(listeners[tag] not in ("127.0.0.1", "::1") for tag in ("http-in", "socks-in"))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _settings_payload() -> dict:
+    proxy_lan = db.get_setting("proxy_lan")
+    running_proxy_lan = _running_proxy_lan()
     return {
+        "proxy_lan": proxy_lan == "1",
+        "proxy_lan_prompt": proxy_lan == "pending",
+        "proxy_lan_running": running_proxy_lan,
+        "proxy_lan_restart_required": core.running and (
+            running_proxy_lan is None or running_proxy_lan != (proxy_lan == "1")
+        ),
         "auto_switch": auto_switch_enabled(),
         "core_wanted": db.get_setting("core_wanted", "0") == "1",
         "tun_wanted": db.get_setting("tun_wanted", "0") == "1",
         "web_host": _web_host(),
+        "web_restart_required": _running_web_host() != _web_host(),
+        "web_lan_running": _running_web_host() not in ("127.0.0.1", "localhost", "::1"),
         "lan_access": _web_host() not in ("127.0.0.1", "localhost", "::1"),
         "password_required": bool(config.PASSWORD),
     }
@@ -252,12 +297,54 @@ async def set_lan_access(body: LanIn):
     return {"ok": True, "restart_required": True, **_settings_payload()}
 
 
+@app.post("/api/settings/proxy-lan")
+async def set_proxy_lan(body: LanIn):
+    async with _core_lock:
+        db.set_setting("proxy_lan", "1" if body.enabled else "0")
+    return _settings_payload()
+
+
 @app.post("/api/settings")
 async def set_settings(body: SettingsIn):
+    if body.updates_enabled is not None:
+        db.set_setting("updates_enabled", "1" if body.updates_enabled else "0")
     if body.auto_switch is not None:
         db.set_setting("auto_switch", "1" if body.auto_switch else "0")
         db.add_event("info", f"автопереключение узлов: {'вкл' if body.auto_switch else 'выкл'}")
     return _settings_payload()
+
+
+@app.get("/api/updates")
+async def update_status():
+    return updates.state()
+
+
+@app.post("/api/updates/check")
+async def check_updates(body: UpdateCheckIn):
+    return await updates.check(manual=body.manual)
+
+
+@app.get("/api/about")
+async def about_information():
+    information = await asyncio.to_thread(about.information)
+    tun_state = await tun.status()
+    information["core_running"] = core.running
+    information["tun_running"] = tun_state["running"]
+    return information
+
+
+@app.post("/api/diagnostics/connection")
+async def diagnose_connection():
+    mode = "tun" if db.get_setting("tun_wanted", "0") == "1" else "proxy"
+    tun_state, route = await asyncio.gather(tun.status(), collector.diagnose_route())
+    return {
+        "demo": config.DEMO,
+        "core_running": core.running,
+        "node_selected": collector.selected in db.list_node_tags(),
+        "mode": mode,
+        "tun_running": tun_state["running"],
+        "route": route,
+    }
 
 
 @app.get("/api/install/status")
@@ -542,6 +629,8 @@ async def pac_info(mode: str = "all", host: str | None = None):
         "mode": mode,
         "host": resolved_host,
         "lan_ip": lan_ip,
+        "lan_panel": _running_web_host() not in ("127.0.0.1", "localhost", "::1"),
+        "lan_proxy": _running_proxy_lan(),
         "http_port": config.HTTP_PORT,
         "socks_port": config.SOCKS_PORT,
         "web_port": config.WEB_PORT,

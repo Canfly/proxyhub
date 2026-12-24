@@ -367,7 +367,10 @@ async function renderPac() {
   }
   if (pacRequest !== request || tab !== "pac") return;
   $("#pac-text").textContent = data.text;
-  $("#pac-hint").textContent = `${data.host} · HTTP :${data.http_port} · SOCKS5 :${data.socks_port}`;
+  $("#pac-hint").textContent = !data.lan_proxy
+    ? "Прокси для других устройств сейчас недоступен."
+    : !data.lan_panel ? "Прокси доступен напрямую. Для получения PAC/WPAD нужно открыть доступ к панели."
+    : `${data.host} · HTTP :${data.http_port} · SOCKS5 :${data.socks_port}`;
   $("#http-address").textContent = `${data.host}:${data.http_port}`;
   $("#socks-address").textContent = `${data.host}:${data.socks_port}`;
   $("#lan-note").textContent = "Прокси в локальной сети работают без пароля. Не открывайте эти порты в интернет.";
@@ -402,6 +405,11 @@ async function tick(force = false) {
     reachedPanel = true;
     lastState = st;
     setStatus(st);
+    if (!initialSettingsLoaded) {
+      initialSettingsLoaded = true;
+      if (tab !== "settings") refreshSettings();
+      checkUpdatesWhenActive();
+    }
     if (tab === "overview") {
       renderQuick(st);
       if (!trafficRequest && (!trafficLoaded || Date.now() - trafficLoadedAt > 120000)) await loadTraffic();
@@ -465,6 +473,7 @@ function setTab(name, updateHash = true) {
   if (changed) $("#page-title").focus({ preventScroll: true });
   if (name === "overview" && trafficLoaded) chart.resize();
   if (name === "services") services.resize();
+  if (name === "settings") { refreshAbout(); refreshSettings(); }
   tick(true);
 }
 
@@ -501,6 +510,7 @@ $("#retry-auth").onclick = async () => {
   if (!password) return;
   setPassword(password);
   await tick(true);
+  if (tab === "settings") { refreshAbout(); refreshSettings(); }
 };
 
 for (const selector of ["#nodes-filter", "#nodes-sort", "#only-favorites"]) {
@@ -651,7 +661,6 @@ $("#btn-add-sub").onclick = async () => {
   btn.textContent = "Добавить";
 };
 
-setTab((location.hash || "").slice(1) || "overview", false);
 setInterval(() => tick(), 2500);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) tick(true);
@@ -755,11 +764,201 @@ async function createShortcut() {
 $("#settings-shortcut").onclick = createShortcut;
 $("#setup-shortcut-btn").onclick = createShortcut;
 
+let initialSettingsLoaded = false;
+let updateRequest = false;
+let nextUpdatePoll = 0;
+function renderUpdates(info) {
+  const toggle = $("#updates-auto");
+  toggle.checked = info.enabled;
+  toggle.disabled = false;
+  const time = info.checked_at ? " Последняя проверка " + new Date(info.checked_at * 1000).toLocaleString("ru-RU") : "";
+  const summary = {
+    demo: "В демо обновления не проверяются.",
+    error: "Не удалось проверить обновления.",
+    no_release: "Опубликованного выпуска пока нет.",
+    current: "Новой версии ProxyHub нет.",
+    available: "Доступен ProxyHub " + info.version + ".",
+  }[info.status] || "Обновления ещё не проверялись.";
+  const components = Object.entries(info.components || {}).map(([name, version]) => name + " " + version).join(", ");
+  $("#updates-status").textContent = summary + time + (components ? " В выпуске: " + components + "." : "");
+  $("#updates-notes").textContent = info.notes || "";
+  const link = $("#updates-release");
+  link.classList.toggle("hidden", !info.url);
+  if (info.url) link.href = info.url;
+}
+async function checkUpdates(manual) {
+  if (updateRequest) return;
+  updateRequest = true;
+  const button = $("#updates-check");
+  button.disabled = true;
+  if (manual) $("#updates-status").textContent = "Проверяем обновления…";
+  try {
+    const info = await postJSON("/api/updates/check", { manual });
+    renderUpdates(info);
+    if (info.status === "available" && readPreference("notified_update", "") !== info.version) {
+      savePreference("notified_update", info.version);
+      toast("Доступен ProxyHub " + info.version);
+    }
+  } catch (error) {
+    if (manual) $("#updates-status").textContent = error.message;
+  } finally {
+    button.disabled = false;
+    updateRequest = false;
+  }
+}
+function checkUpdatesWhenActive() {
+  if (document.hidden || Date.now() < nextUpdatePoll) return;
+  nextUpdatePoll = Date.now() + 60_000;
+  checkUpdates(false);
+}
+setInterval(() => { if (initialSettingsLoaded) checkUpdatesWhenActive(); }, 60_000);
+$("#updates-check").onclick = () => checkUpdates(true);
+$("#updates-auto").onchange = async (event) => {
+  const toggle = event.currentTarget;
+  toggle.disabled = true;
+  try {
+    await postJSON("/api/settings", { updates_enabled: toggle.checked });
+    if (toggle.checked) checkUpdates(false);
+  } catch (error) {
+    toggle.checked = !toggle.checked;
+    toast(error.message, "error");
+  } finally {
+    toggle.disabled = false;
+  }
+};
+
+async function refreshAbout() {
+  const status = $("#about-status");
+  status.textContent = "Получаем сведения об установке…";
+  try {
+    const info = await getJSON("/api/about");
+    const component = (name) => {
+      const row = info.components[name];
+      return row.version || ({ missing: "Не установлен", demo: "Демо", unknown: "Версия неизвестна" }[row.status]);
+    };
+    const rows = [
+      ["ProxyHub", info.version],
+      ["Система", [info.system, info.architecture].filter(Boolean).join(" ")],
+      ["Тип запуска", info.demo ? "Демо" : info.frozen ? "Готовая сборка" : "Из исходников"],
+      ["Xray", component("xray")],
+      ["sing-box", component("sing-box")],
+      ["Состояние Xray", info.core_running ? "Запущен" : "Остановлен"],
+      ["TUN", info.demo ? "Демо" : info.tun_running ? "Работает" : info.tun_installed ? "Настроен" : "Не настроен"],
+    ];
+    $("#about-details").replaceChildren(...rows.flatMap(([label, value]) => {
+      const term = document.createElement("dt");
+      const description = document.createElement("dd");
+      term.textContent = label;
+      description.textContent = value;
+      return [term, description];
+    }));
+    const button = $("#about-copy");
+    button.disabled = false;
+    button.onclick = async () => {
+      const copied = await copyText(rows.map(([label, value]) => label + " — " + value).join("\n"));
+      toast(copied ? "Сведения скопированы" : "Не удалось скопировать сведения");
+    };
+    status.textContent = "";
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+$("#diagnose-connection").onclick = async () => {
+  const button = $("#diagnose-connection");
+  const result = $("#diagnose-result");
+  button.disabled = true;
+  result.textContent = "Проверяем подключение…";
+  try {
+    const data = await postJSON("/api/diagnostics/connection", {});
+    const lines = [
+      data.core_running ? "Xray работает" : "Xray остановлен",
+      data.node_selected ? "Узел выбран" : "Выберите узел",
+      data.mode === "proxy" ? "TUN не требуется в режиме прокси"
+        : data.tun_running ? "TUN работает" : "TUN не работает. Проверьте системный режим.",
+      {
+        ok: "Ответ через текущий прокси: " + data.route.primary + " мс",
+        partial: "Дополнительный адрес ответил за " + data.route.secondary + " мс. Основной адрес недоступен.",
+        failed: "Оба адреса недоступны. Проверьте резервный узел.",
+        changed: "Подключение изменилось. Повторите проверку.",
+        skipped: data.demo ? "Сетевая проверка пропущена в демо." : "Запустите прокси для проверки адресов.",
+      }[data.route.status],
+    ];
+    result.textContent = lines.join("\n");
+  } catch (error) {
+    result.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+
+let proxyLanSaving = false;
+let proxyLanPromptShown = false;
+function renderProxyLan(settings) {
+  const local = $("#proxy-lan-local");
+  const share = $("#proxy-lan-share");
+  const status = $("#proxy-lan-status");
+  local.disabled = proxyLanSaving || (!settings.proxy_lan_prompt && !settings.proxy_lan);
+  share.disabled = proxyLanSaving || settings.proxy_lan;
+  const actual = settings.proxy_lan_running === true ? "Другие устройства могут использовать прокси."
+    : settings.proxy_lan_running === false ? "Работающий прокси доступен только на этом компьютере."
+    : "Сетевой доступ работающего прокси не подтверждён.";
+  const next = settings.proxy_lan_prompt ? "Выберите доступ после обновления."
+    : settings.proxy_lan ? "Сохранён доступ для других устройств." : "Сохранён доступ только с этого компьютера.";
+  status.textContent = actual + " " + next + (settings.proxy_lan_restart_required
+    ? " Чтобы применить настройку, отключите и снова подключите прокси." : "");
+}
+async function setProxyLan(enabled) {
+  if (proxyLanSaving) return;
+  proxyLanSaving = true;
+  if (lastSettings) renderProxyLan(lastSettings);
+  try {
+    ++settingsRequest;
+    lastSettings = await postJSON("/api/settings/proxy-lan", { enabled });
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    proxyLanSaving = false;
+    if (lastSettings) renderProxyLan(lastSettings);
+    refreshSettings();
+  }
+}
+$("#proxy-lan-local").onclick = () => setProxyLan(false);
+$("#proxy-lan-share").onclick = () => setProxyLan(true);
+
 let lastSettings = null;
+let lanDirty = false;
+let lanSaving = false;
+let settingsRequest = 0;
+function markLanDirty(dirty) {
+  lanDirty = dirty;
+  $("#settings-lan-cancel").classList.toggle("hidden", !dirty);
+}
 async function refreshSettings() {
+  const request = ++settingsRequest;
   let st;
   try { st = await getJSON("/api/settings"); } catch { return; }
+  if (request !== settingsRequest || lanSaving) return;
   lastSettings = st;
+  renderProxyLan(st);
+  if (st.proxy_lan_prompt && !proxyLanPromptShown) {
+    const dialog = $("#proxy-lan-dialog");
+    if (!$("#action-dialog").open) {
+      proxyLanPromptShown = true;
+      dialog.returnValue = "";
+      dialog.showModal();
+      dialog.addEventListener("close", () => {
+        if (dialog.returnValue === "local" || dialog.returnValue === "share") {
+          setProxyLan(dialog.returnValue === "share");
+        }
+      }, { once: true });
+    }
+  }
+  if (request !== settingsRequest || lanDirty) return;
+  $("#settings-lan-hint").textContent = st.web_restart_required
+    ? (st.web_lan_running ? "Панель пока доступна из сети." : "Панель пока доступна только на этом компьютере.") +
+      " Перезапустите панель, чтобы применить настройку."
+    : "Для доступа к панели из локальной сети нужен пароль.";
   const lan = $("#settings-lan");
   if (lan) {
     lan.checked = Boolean(st.lan_access);
@@ -767,16 +966,34 @@ async function refreshSettings() {
   }
 }
 $("#settings-lan").addEventListener("change", () => {
+  markLanDirty(true);
   $("#settings-lan-password").classList.toggle("hidden", !$("#settings-lan").checked && !lastSettings?.password_required);
 });
+$("#settings-lan-password").addEventListener("input", () => markLanDirty(true));
+$("#settings-lan-cancel").onclick = () => {
+  $("#settings-lan-password").value = "";
+  markLanDirty(false);
+  refreshSettings();
+};
 async function saveLan(enabled, password) {
+  if (lanSaving) return;
+  ++settingsRequest;
+  lanSaving = true;
+  const controls = ["#settings-lan", "#settings-lan-password", "#settings-lan-save", "#settings-lan-cancel"];
+  for (const selector of controls) $(selector).disabled = true;
   try {
     const r = await postJSON("/api/settings/lan", { enabled, password: password || null });
     $("#settings-lan-password").value = "";
     toast(enabled ? "Доступ из сети включён. Перезапустите ProxyHub, чтобы применить." : "Доступ из сети выключен. Перезапустите ProxyHub, чтобы применить.", "success");
     lastSettings = r;
+    markLanDirty(false);
     if (r.password_required && password) { setPassword(password); tick(true); }
   } catch (e) { toast(e.message, "error"); }
+  finally {
+    lanSaving = false;
+    for (const selector of controls) $(selector).disabled = false;
+    refreshSettings();
+  }
 }
 $("#settings-lan-save").onclick = () => {
   const enabled = $("#settings-lan").checked;
@@ -792,3 +1009,5 @@ setInterval(() => { if (tab === "settings") { refreshSettings(); refreshSetup();
 setInterval(refreshSetup, 15000);
 refreshSetup();
 refreshSettings();
+
+setTab((location.hash || "").slice(1) || "overview", false);

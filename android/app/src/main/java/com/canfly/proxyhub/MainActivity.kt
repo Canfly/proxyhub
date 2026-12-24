@@ -35,6 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.canfly.proxyhub.updates.UpdateChecker
 import com.canfly.proxyhub.ui.ConnectionScreen
 import com.canfly.proxyhub.ui.LogsScreen
 import com.canfly.proxyhub.ui.NodesScreen
@@ -43,6 +47,7 @@ import com.canfly.proxyhub.ui.SubsScreen
 import com.canfly.proxyhub.ui.theme.Bg
 import com.canfly.proxyhub.ui.theme.Panel
 import com.canfly.proxyhub.ui.theme.ProxyHubTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -57,16 +62,17 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         val app = application as ProxyHubApp
+        val updates = UpdateChecker(applicationContext)
         setContent {
             ProxyHubTheme {
-                ProxyHubRoot(app.repository)
+                ProxyHubRoot(app.repository, updates)
             }
         }
     }
 }
 
 @Composable
-private fun ProxyHubRoot(repo: com.canfly.proxyhub.storage.AppRepository) {
+private fun ProxyHubRoot(repo: com.canfly.proxyhub.storage.AppRepository, updates: UpdateChecker) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -79,6 +85,20 @@ private fun ProxyHubRoot(repo: com.canfly.proxyhub.storage.AppRepository) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(message)
+        }
+    }
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val updateEnabled by updates.enabled.collectAsState()
+    LaunchedEffect(lifecycle, updateEnabled) {
+        if (updateEnabled) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val result = updates.check()
+                if (result != null && updates.shouldNotify(result)) {
+                    showMessage("Доступен ProxyHub ${result.tag.removePrefix("v")}")
+                }
+                delay(60_000)
+            }
         }
     }
 
@@ -114,7 +134,7 @@ private fun ProxyHubRoot(repo: com.canfly.proxyhub.storage.AppRepository) {
                 1 -> NodesScreen(repo, nodes, showMessage)
                 2 -> SubsScreen(repo, subs, showMessage)
                 3 -> LogsScreen(showMessage)
-                else -> SettingsScreen(repo, showMessage)
+                else -> SettingsScreen(repo, updates, showMessage)
             }
         }
     }

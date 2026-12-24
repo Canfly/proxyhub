@@ -112,7 +112,7 @@ class Collector:
         try:
             proc = await asyncio.create_subprocess_exec(
                 binary, "api", "statsquery",
-                "--server", f"{config.LISTEN_HOST}:{config.API_PORT}",
+                "--server", f"127.0.0.1:{config.API_PORT}",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
             )
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
@@ -332,14 +332,31 @@ class Collector:
         if manual and self.can_probe and self._probe_pid == pid:
             self._catalog_pending.difference_update(tags)
 
-    async def _probe(self, port: int) -> int | None:
+    async def diagnose_route(self) -> dict:
+        if config.DEMO or not self.core.running:
+            return {"primary": None, "secondary": None, "status": "skipped"}
+        pid, selected = self.core.pid, self.selected
+        primary = await self._probe(config.SOCKS_PORT)
+        secondary = None if primary is not None else await self._probe(
+            config.SOCKS_PORT, "https://www.cloudflare.com/cdn-cgi/trace", 200,
+        )
+        if pid != self.core.pid or selected != self.selected:
+            return {"primary": None, "secondary": None, "status": "changed"}
+        return {
+            "primary": primary, "secondary": secondary,
+            "status": "ok" if primary is not None else "partial" if secondary is not None else "failed",
+        }
+
+    async def _probe(
+        self, port: int, url: str = "https://www.gstatic.com/generate_204", expected: int = 204,
+    ) -> int | None:
         try:
             async with httpx.AsyncClient(
-                proxy=f"socks5h://{config.LISTEN_HOST}:{port}", trust_env=False, verify=self._probe_tls,
+                proxy=f"socks5h://127.0.0.1:{port}", trust_env=False, verify=self._probe_tls,
             ) as client:
                 started = time.monotonic()
-                async with asyncio.timeout(5), client.stream("GET", "https://www.gstatic.com/generate_204") as response:
-                    if response.status_code == 204:
+                async with asyncio.timeout(5), client.stream("GET", url) as response:
+                    if response.status_code == expected:
                         return int((time.monotonic() - started) * 1000)
         except (httpx.RequestError, TimeoutError):
             return None

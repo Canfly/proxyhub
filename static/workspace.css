@@ -101,6 +101,10 @@ main { padding: 36px clamp(20px, 4vw, 56px) 32px; min-width: 0; }
 .settings-panel h2 { margin-bottom: 10px; }
 .settings-panel p { color: var(--muted); }
 .settings-panel .check { width: fit-content; }
+#about-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; }
+#about-details dt { color: var(--muted); }
+#about-details dd { margin: 0; overflow-wrap: anywhere; }
+#updates-notes, #diagnose-result { white-space: pre-line; overflow-wrap: anywhere; }
 .address { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .info-row code { overflow-wrap: anywhere; min-width: 0; }
 #sub-url { width: 100%; resize: vertical; min-height: 76px; padding: 10px; background: var(--panel-2); border-radius: 9px; border: 1px solid var(--line); color: var(--text); font: inherit; }
